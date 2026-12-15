@@ -1,0 +1,534 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { createDrive, lessonScore, mouseDragTurn, road, stepDrive } from '../resources/js/driving.js';
+
+function drive(car, input, frames) {
+  for (let i = 0; i < frames; i++) stepDrive(car, input, 1 / 60);
+}
+
+function atExit() {
+  return { ...createDrive(), x: road.stopX - 2, z: road.drivewayZ };
+}
+
+test('launching without a complete stop marks the stop failed and keeps moving', () => {
+  const car = { ...atExit(), x: road.stopX - 1.78, speed: 3 };
+  drive(car, { accelerate: true }, 1);
+  assert.ok(car.event.includes('停止線'));
+  assert.equal(car.stage, 1);
+  assert.ok(car.failed.has(0));
+  assert.ok(car.speed > 3);
+  assert.ok(car.x > road.stopX - 1.78);
+});
+
+test('starting to roll again breaks the uninterrupted stop', () => {
+  const car = atExit();
+  drive(car, {}, 59);
+  assert.equal(car.stage, 0);
+  drive(car, { accelerate: true }, 5);
+  assert.equal(car.stopped, 0);
+  drive(car, { handbrake: true }, 63);
+  assert.equal(car.stage, 1);
+});
+
+test('both traffic directions must be checked before entering the street', () => {
+  const car = { ...atExit(), stage: 1 };
+  drive(car, { lookLeft: true }, 1);
+  car.x = -3.1;
+  drive(car, { accelerate: true }, 1);
+  assert.match(car.event, /右/);
+  assert.equal(car.stage, 1);
+  assert.ok(car.x > -3.1);
+  assert.ok(car.failed.has(1));
+  assert.equal(car.joining, true);
+});
+
+test('a car approaching in the near lane marks the merge failed without stopping', () => {
+  const car = { ...atExit(), stage: 1, x: -3.1, lookedLeft: true, lookedRight: true };
+  car.traffic[0].z = road.drivewayZ + 6;
+  drive(car, { accelerate: true }, 1);
+  assert.match(car.event, /來車/);
+  assert.equal(car.stage, 1);
+  assert.ok(car.speed > 0);
+  assert.ok(car.failed.has(1));
+});
+
+test('with a clear gap, aligning and driving on the left lane completes the lesson', () => {
+  const car = { ...atExit(), stage: 1, x: -road.laneWidth / 2, z: road.drivewayZ - 4,
+    heading: 0, lookedLeft: true, lookedRight: true };
+  drive(car, { accelerate: true }, 1);
+  assert.equal(car.stage, 2);
+  drive(car, { accelerate: true }, 360);
+  assert.equal(car.stage, 3);
+});
+
+test('oncoming collision ends the attempt immediately and freezes both vehicles', () => {
+  const car = { ...atExit(), stage: 2, x: road.laneWidth / 2, z: -15, leftDistance: 6, speed: 4, heading: 0 };
+  car.traffic.find(vehicle => vehicle.heading === Math.PI).z = -18.65;
+  drive(car, { accelerate: true }, 1);
+  assert.match(car.event, /碰撞/);
+  assert.equal(car.stage, 2);
+  assert.equal(car.leftDistance, 6);
+  assert.equal(car.z, -15);
+  assert.equal(car.speed, 0);
+  assert.equal(car.crashed, true);
+  const frozen = structuredClone(car);
+  drive(car, { brake: true, left: true }, 160);
+  assert.deepEqual(car, frozen);
+  assert.equal(createDrive().crashed, false);
+});
+
+test('the lesson is playable from the parking bay through the left turn', () => {
+  const car = createDrive();
+  drive(car, { accelerate: true }, 249);
+  drive(car, { handbrake: true }, 95);
+  assert.equal(car.stage, 1);
+  drive(car, { lookLeft: true }, 10);
+  drive(car, { lookRight: true }, 10);
+  drive(car, { left: true }, 216);
+  drive(car, { accelerate: true, left: true }, 111);
+  drive(car, {}, 40);
+  drive(car, { accelerate: true }, 195);
+  assert.equal(car.stage, 2);
+  drive(car, { accelerate: true }, 260);
+  assert.equal(car.stage, 3);
+  assert.equal(car.failed.size, 0);
+});
+
+test('skipping the stop and checks still allows finishing and a clean replay', () => {
+  const car = createDrive();
+  drive(car, { accelerate: true }, 250);
+  drive(car, { handbrake: true }, 95);
+  drive(car, { left: true }, 216);
+  drive(car, { accelerate: true, left: true }, 117);
+  drive(car, {}, 50);
+  drive(car, { accelerate: true }, 320);
+  assert.equal(car.stage, 3);
+  assert.deepEqual([...car.failed], [0, 1]);
+  assert.equal(createDrive().failed.size, 0);
+});
+
+test('stationary steering holds its angle and stops at either lock', () => {
+  const car = createDrive();
+  drive(car, { left: true }, 90);
+  assert.equal(car.steering, 270);
+  drive(car, {}, 180);
+  assert.equal(car.steering, 270);
+  drive(car, { left: true }, 90);
+  assert.equal(car.steering, 540);
+  drive(car, { right: true }, 360);
+  assert.equal(car.steering, -540);
+  assert.equal(car.heading, -Math.PI / 2);
+  assert.equal(car.x, road.startX);
+  assert.equal(car.z, road.drivewayZ);
+});
+
+test('centering holds at rest, returns at 150 degrees per second while moving and never overshoots', () => {
+  function returned(speed, angle = 270) {
+    const car = { ...createDrive(), stage: 2, speed, steering: angle };
+    stepDrive(car, {}, 1 / 60);
+    return Number(((angle - car.steering) * 60).toFixed(9));
+  }
+  assert.equal(returned(0.01), 0);
+  assert.equal(returned(1 + 1.3 / 60), 150);
+  assert.equal(returned(2 + 1.3 / 60), 150);
+  assert.equal(returned(-2 - 1.3 / 60, -270), -150);
+  assert.equal(returned(5 + 1.3 / 60), 150);
+  assert.equal(returned(7), 150);
+  assert.equal(returned(7, -1), -60);
+});
+
+test('a held steering angle changes heading in opposite directions in forward and reverse', () => {
+  const forward = { ...createDrive(), steering: 180 };
+  const reverse = { ...createDrive(), steering: 180 };
+  drive(forward, { accelerate: true }, 10);
+  drive(reverse, { brake: true }, 10);
+  assert.ok(forward.heading > -Math.PI / 2);
+  assert.ok(reverse.heading < -Math.PI / 2);
+});
+
+test('mouse angle input respects both locks and holds on release at rest', () => {
+  const car = createDrive();
+  drive(car, { mouseTurn: 0.25 }, 60);
+  assert.equal(car.steering, 135);
+  drive(car, { mouseTurn: -2 }, 1);
+  assert.equal(car.steering, -540);
+  drive(car, { mouseTurn: 0 }, 1);
+  assert.equal(car.steering, 0);
+  drive(car, { mouseTurn: 2 }, 1);
+  assert.equal(car.steering, 540);
+  drive(car, {}, 60);
+  assert.equal(car.steering, 540);
+  drive(car, {}, 17 * 60);
+  assert.equal(car.steering, 540);
+  assert.equal(car.heading, -Math.PI / 2);
+});
+
+test('moving mouse steering changes heading and returns smoothly after release', () => {
+  const car = createDrive();
+  drive(car, { accelerate: true, mouseTurn: 0.5 }, 15);
+  assert.ok(car.heading > -Math.PI / 2);
+  drive(car, {}, 1);
+  assert.ok(car.steering > 0 && car.steering < 270);
+  drive(car, {}, 60);
+  const stoppedAngle = car.steering;
+  assert.ok(stoppedAngle > 230 && stoppedAngle < 270);
+  drive(car, {}, 480);
+  assert.equal(car.steering, stoppedAngle);
+  drive(car, { accelerate:true }, 120);
+  assert.equal(car.steering, 0);
+});
+
+test('gentle throttle builds gradually and restarts gently after release', () => {
+  const car = createDrive();
+  drive(car, { accelerate: true }, 15);
+  const firstTap = car.speed;
+  assert.ok(firstTap > 0 && firstTap < 0.2);
+  drive(car, { accelerate: true }, 45);
+  assert.ok(car.speed > 0.8 && car.speed < 1);
+  drive(car, {}, 6);
+  const coast = car.speed;
+  drive(car, { accelerate: true }, 15);
+  assert.ok(Math.abs(car.speed - coast - firstTap) < 0.001);
+});
+
+test('entering the street does not trigger an acceleration surge', () => {
+  const car = { ...createDrive(), stage: 2, heading: 0, x: -1.2, z: -10, speed: 3 };
+  drive(car, { accelerate: true }, 60);
+  assert.ok(car.speed > 3.8 && car.speed < 4);
+  drive(car, { accelerate: true }, 60);
+  assert.ok(car.speed > 5 && car.speed < 5.2);
+});
+
+test('right stalk selects one blinking indicator, repeats cancel it and steering unwind cancels it', () => {
+  const car = createDrive();
+  drive(car, { ShiftRight: true }, 1);
+  assert.equal(car.signal, 'left');
+  assert.ok(car.blinkOn);
+  drive(car, {}, 24);
+  assert.equal(car.blinkOn, false);
+  drive(car, { ControlRight: true }, 1);
+  assert.equal(car.signal, 'right');
+  drive(car, { ControlRight: true }, 1);
+  assert.equal(car.signal, null);
+  drive(car, { ShiftRight: true, mouseTurn: 0.5 }, 1);
+  drive(car, { mouseTurn: 0 }, 1);
+  assert.equal(car.signal, null);
+});
+
+test('left stalk starts wiping and parks after the sweep independently of the signal', () => {
+  const car = createDrive();
+  drive(car, { ShiftLeft: true, ControlRight: true }, 1);
+  drive(car, {}, 15);
+  assert.ok(car.wiping && car.wiperPhase > 0);
+  drive(car, { ControlLeft: true }, 1);
+  assert.equal(car.wiping, false);
+  assert.ok(car.wiperPhase > 0);
+  drive(car, {}, 90);
+  assert.equal(car.wiperPhase, 0);
+  assert.equal(car.signal, 'right');
+});
+
+function dragFrames(car, drag, count, hz = 60) {
+  for (let i = 0; i < count; i++) {
+    const mouseTurn = mouseDragTurn(drag, car.steering, 1 / hz);
+    stepDrive(car, { mouseTurn }, 1 / hz);
+  }
+}
+
+test('ordinary full mouse drags start at and never exceed 243 degrees per second', () => {
+  for (const hz of [30, 60, 144]) {
+    const car = createDrive();
+    const drag = { turn: 10 };
+    for (let i = 0; i < hz; i++) {
+      const before = car.steering;
+      dragFrames(car, drag, 1, hz);
+      assert.ok(car.steering > before && car.steering - before <= 243 / hz + 1e-9);
+      if (i === 0) assert.ok(Math.abs(car.steering - 243 / hz) < 1e-9);
+    }
+    assert.ok(Math.abs(car.steering - 243) < 1e-6);
+    dragFrames(car, drag, 4 * hz, hz);
+    assert.equal(car.steering, 540);
+  }
+});
+
+test('drag reversal follows the new speed limit and release discards the pending target', () => {
+  const car = createDrive();
+  const drag = { turn: -1 };
+  dragFrames(car, drag, 30);
+  const angle = car.steering;
+  assert.ok(angle < 0 && angle > -540);
+  drag.turn = 1;
+  dragFrames(car, drag, 1);
+  assert.ok(Math.abs(car.steering - angle - 486 / 60) < 1e-9);
+  const held = car.steering;
+  drive(car, {}, 20);
+  assert.equal(car.steering, held);
+  drive(car, {accelerate:true}, 61);
+  assert.equal(car.steering, 0);
+  dragFrames(car, { turn: .05 }, 30);
+  assert.ok(Math.abs(car.steering - 27) < 1e-8);
+});
+
+test('drag distance selects a bounded target and speed in either direction', () => {
+  for (const hz of [30, 60, 144]) {
+    for (const sign of [-1, 1]) {
+      for (const [fraction, rate] of [[.1,81], [.25,81], [.5,108], [.75,135], [.875,189], [1,243]]) {
+        const car = createDrive();
+        const drag = { turn: sign * fraction };
+        dragFrames(car, drag, hz / 2, hz);
+        assert.ok(Math.abs(car.steering - sign * rate / 2) < 1e-8);
+        dragFrames(car, drag, 4 * hz, hz);
+        assert.equal(car.steering, sign * fraction * 540);
+        dragFrames(car, drag, hz, hz);
+        assert.equal(car.steering, sign * fraction * 540);
+      }
+    }
+  }
+});
+
+test('pulling back while held targets a smaller angle and finally zero even at rest', () => {
+  const car = createDrive();
+  const drag = {turn:.5};
+  dragFrames(car, drag, 150);
+  assert.ok(Math.abs(car.steering - 270) < 1e-8);
+  drag.turn = .1;
+  dragFrames(car, drag, 60);
+  assert.ok(Math.abs(car.steering - 189) < 1e-8);
+  dragFrames(car, drag, 120);
+  assert.equal(car.steering, 54);
+  drag.turn = 0;
+  dragFrames(car, drag, 30);
+  assert.ok(Math.abs(car.steering - 13.5) < 1e-8);
+  dragFrames(car, drag, 30);
+  assert.equal(car.steering, 0);
+});
+
+test('only crossing the target center doubles the current rate, even past actual center', () => {
+  for (const sign of [-1,1]) {
+    const car = createDrive();
+    const drag = {turn:sign};
+    dragFrames(car, drag, 20);
+    function check(turn, rate, frames = 1) {
+      const start = car.steering;
+      drag.turn = sign * turn;
+      dragFrames(car, drag, frames);
+      assert.ok(Math.abs(Math.abs(car.steering - start) - rate * frames / 60) < 1e-8);
+    }
+    check(.1, 81);
+    check(0, 81);
+    check(-.5, 216, 30);
+    assert.ok(sign * car.steering < 0);
+    check(-.875, 378);
+    check(-1, 486);
+    check(-.75, 135);
+    check(-1, 243);
+    check(.5, 216);
+    dragFrames(car, drag, 150);
+    assert.equal(car.steering, sign * 270);
+    check(.75, 135);
+  }
+});
+
+test('release cancels countersteering even when the wheel has not reached the target', () => {
+  const car = createDrive();
+  const drag = {turn:1};
+  dragFrames(car, drag, 30);
+  drag.turn = -1;
+  dragFrames(car, drag, 2);
+  const angle = car.steering;
+  drive(car, {}, 10);
+  dragFrames(car, {turn:-1}, 1);
+  assert.ok(Math.abs(angle - car.steering - 243 / 60) < 1e-8);
+});
+
+test('indicator cancellation follows actual steering, not the mouse target', () => {
+  const car = createDrive();
+  drive(car, { ShiftRight: true }, 1);
+  const drag = { turn: 1 };
+  dragFrames(car, drag, 3);
+  assert.equal(car.turnStarted, false);
+  dragFrames(car, drag, 19);
+  assert.equal(car.turnStarted, false);
+  dragFrames(car, drag, 1);
+  assert.equal(car.turnStarted, true);
+  drive(car, {accelerate:true}, 150);
+  assert.equal(car.signal, null);
+});
+
+test('a right turn across both lanes can finish the same exercise', () => {
+  const car = createDrive();
+  drive(car, { accelerate: true }, 245);
+  drive(car, { handbrake: true }, 95);
+  drive(car, { lookLeft: true }, 10);
+  drive(car, { lookRight: true }, 10);
+  drive(car, { accelerate: true, right: true }, 140);
+  drive(car, { accelerate: true }, 167);
+  assert.equal(car.stage, 2);
+  assert.equal(car.turn, 'right');
+  assert.ok(car.x > 0 && Math.cos(car.heading) < -.94);
+  drive(car, { accelerate: true }, 280);
+  assert.equal(car.stage, 3);
+  assert.equal(car.failed.size, 0);
+  assert.equal(car.collisions, 0);
+});
+
+test('right turns require a gap in the far lane and stay on the new left', () => {
+  const car = { ...atExit(), stage: 1, lookedLeft: true, lookedRight: true, x: -4.1 };
+  car.traffic[1].z = road.drivewayZ - 10;
+  drive(car, { accelerate: true }, 1);
+  car.traffic = [];
+  Object.assign(car, {x: 1.2, heading: -Math.PI, speed: 2});
+  drive(car, { accelerate: true }, 1);
+  assert.equal(car.stage, 2);
+  assert.ok(car.failed.has(1));
+  car.x = -1.2;
+  drive(car, { accelerate: true }, 1);
+  assert.ok(car.failed.has(2));
+  assert.equal(car.leftDistance, 0);
+});
+
+test('parked car impacts block motion, count once per contact and allow backing out', () => {
+  const car = {...createDrive(), x:-12.5, z:road.drivewayZ, heading:0, speed:3};
+  drive(car, {accelerate:true}, 15);
+  assert.equal(car.speed, 0);
+  assert.ok(car.z >= road.drivewayZ - .5);
+  assert.equal(car.collisions, 1);
+  drive(car, {accelerate:true}, 90);
+  assert.equal(car.collisions, 1);
+  assert.equal(car.crashed, false);
+  const atImpact = car.z;
+  drive(car, {brake:true}, 40);
+  assert.ok(car.z > atImpact);
+  drive(car, {accelerate:true}, 180);
+  assert.equal(car.collisions, 2);
+  assert.equal(createDrive().collisions, 0);
+});
+
+test('cross traffic stops at the player, ends the attempt without clipping', () => {
+  const car = {...atExit(), x:-2, stage:1, joining:true};
+  // A late brake must still produce a collision at the original contact frame.
+  const driver = {cruise:6, yields:false, emergencyGap:.55, deceleration:6};
+  car.traffic = [12,17].map(z=>({x:-1.2,z,heading:0,speed:6,driver}));
+  drive(car, {}, 15);
+  assert.match(car.event, /碰撞/);
+  drive(car, {}, 120);
+  const [first, second] = car.traffic;
+  assert.ok(first.z >= car.z + 2.58);
+  assert.ok(second.z - first.z >= 3.6);
+  assert.equal(car.collisions, 1);
+  drive(car, {brake:true}, 140);
+  assert.equal(car.crashed, true);
+  assert.equal(car.x, -2);
+  assert.ok(first.z >= road.drivewayZ + 2.58);
+  assert.equal(car.collisions, 1);
+});
+
+test('hitting a queued road vehicle prevents completion', () => {
+  const car = {...createDrive(), stage:2, heading:0, speed:4, x:-1.2, z:4, leftDistance:5};
+  car.traffic = [{x:-1.2,z:0,heading:0,speed:0}];
+  drive(car, {accelerate:true}, 15);
+  assert.equal(car.speed,0);
+  assert.ok(car.z >= 3.6);
+  assert.equal(car.collisions,1);
+  assert.ok(car.leftDistance >= 5);
+  car.traffic = [];
+  drive(car, {accelerate:true}, 420);
+  assert.equal(car.stage,2);
+  assert.equal(car.crashed,true);
+  assert.equal(car.collisions,1);
+});
+
+test('a sustained traffic collision counts once even at the longest game frame', () => {
+  const car = {...atExit(), x:-2, stage:1, joining:true};
+  car.traffic = [{x:-1.2, z:10.8, heading:0, speed:6}];
+  for (let i = 0; i < 30; i++) stepDrive(car, {}, .05);
+  assert.equal(car.collisions, 1);
+  assert.ok(car.traffic[0].z >= 10.58);
+});
+
+test('safety is one independent result alongside the three driving objectives', () => {
+  const car = {...createDrive(), stage:3};
+  assert.equal(lessonScore(car), 4);
+  car.collisions = 2;
+  assert.equal(lessonScore(car), 3);
+  car.failed.add(1);
+  assert.equal(lessonScore(car), 2);
+});
+
+test('a late far-lane approach matters at the crossing, not for a left turn', () => {
+  for (const right of [true, false]) {
+    const car = {...atExit(), stage:1, lookedLeft:true, lookedRight:true, x:-4.1};
+    car.traffic = [{x:1.2, z:road.drivewayZ-20, speed:6, heading:Math.PI}];
+    drive(car, {accelerate:true}, 1);
+    car.traffic[0].z = road.drivewayZ-9;
+    if (right) {
+      car.x = -1.75;
+      drive(car, {accelerate:true}, 1);
+    }
+    car.traffic = [];
+    Object.assign(car, {x:right?1.2:-1.2, heading:right?-Math.PI:0, speed:2});
+    drive(car, {accelerate:true}, 1);
+    assert.equal(car.stage, 2);
+    assert.equal(car.failed.has(1), right);
+  }
+});
+
+test('keyboard and mouse share one centering rate and hold at rest', () => {
+  for (const speed of [0,1,2,-2,5,7]) {
+    for (const useMouse of [true,false]) {
+      const car = {...createDrive(), stage:2};
+      if (useMouse) drive(car, {mouseTurn:1/3}, 1);
+      else drive(car, {left:true}, 60);
+      assert.equal(car.steering, 180);
+      car.speed = speed;
+      stepDrive(car, {}, 1 / 60);
+      assert.equal(car.steering, speed === 0 ? 180 : 177.5);
+    }
+  }
+});
+
+test('switching keys doubles steering through center until the opposite lock', () => {
+  for (const hz of [30,60,144]) {
+    for (const sign of [1,-1]) {
+      const car = createDrive();
+      const first = sign > 0 ? {left:true} : {right:true};
+      const reverse = sign > 0 ? {right:true} : {left:true};
+      const hold = (input, seconds) => {
+        for (let i = 0; i < hz * seconds; i++) stepDrive(car, input, 1/hz);
+      };
+      hold(first, 1);
+      assert.equal(car.steering, sign * 180);
+      hold(reverse, 1);
+      assert.equal(car.steering, -sign * 180);
+      hold(reverse, 1);
+      assert.equal(car.steering, -sign * 540);
+      assert.equal(car.keyCounter, false);
+    }
+  }
+});
+
+test('a short neutral gap permits reversal but letting go cancels a boost', () => {
+  const car = createDrive();
+  drive(car, {left:true}, 30);
+  drive(car, {}, 2);
+  drive(car, {right:true}, 1);
+  assert.equal(car.steering, 84);
+  drive(car, {}, 2);
+  drive(car, {right:true}, 1);
+  assert.equal(car.steering, 81);
+  drive(car, {left:true,right:true}, 1);
+  assert.equal(car.steering, 81);
+  drive(car, {mouseTurn:.5}, 1);
+  drive(car, {left:true}, 1);
+  assert.equal(car.steering, 273);
+});
+
+test('once the moving car self-centers, the other key starts at normal speed', () => {
+  const car = createDrive();
+  drive(car, {left:true}, 10);
+  drive(car, {accelerate:true}, 20);
+  assert.equal(car.steering, 0);
+  drive(car, {right:true}, 1);
+  assert.equal(car.steering, -3);
+});

@@ -1,0 +1,13 @@
+/target/
+/node_modules/
+/public/build/
+/.env
+/storage/logs/
+/assets/*.blend1
+/.env.*
+!/.env.example
+/.agents/
+/.codex/
+/.aws/
+/.openspec/
+/openspec/

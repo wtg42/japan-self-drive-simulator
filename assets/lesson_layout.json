@@ -1,0 +1,12 @@
+{
+  "laneWidth": 2.4,
+  "drivewayZ": 8,
+  "drivewayWidth": 5.4,
+  "lotLeft": -17,
+  "lotRight": -7.7,
+  "lotDepth": 13,
+  "stopX": -2.95,
+  "startX": -14,
+  "roadStartZ": 57,
+  "roadEndZ": -151
+}

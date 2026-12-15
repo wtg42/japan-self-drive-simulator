@@ -1,0 +1,901 @@
+"""Build editable Blender scenes and export the game's two GLB files."""
+from argparse import ArgumentParser
+from json import loads
+from math import exp, cos, pi, sin, sqrt, tau
+from pathlib import Path
+from random import Random
+from sys import argv
+
+from mathutils import Vector
+
+import bmesh
+import bpy
+
+ROOT = Path(__file__).resolve().parents[1]
+RANDOM = Random(42)
+
+
+def color(value):
+    name = value.removeprefix("#")
+    rgb = [int(name[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(c / 12.92 if c < 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb)
+
+
+materials = {}
+
+
+def paint(obj, name, shade, metallic=0):
+    if name not in materials:
+        material = bpy.data.materials.new(name)
+        material.use_nodes = True
+        shader = material.node_tree.nodes["Principled BSDF"]
+        shader.inputs["Base Color"].default_value = (*color(shade), 1)
+        shader.inputs["Metallic"].default_value = metallic
+        shader.inputs["Roughness"].default_value = 0.72
+        materials[name] = material
+    obj.data.materials.append(materials[name])
+    return obj
+
+
+def block(name, position, size, shade, material=None, bevel=0):
+    x, h, z = position
+    sx, sy, sz = size
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(x, -z, h))
+    obj = bpy.context.object
+    obj.name = name
+    obj.dimensions = (sx, sz, sy)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if bevel:
+        modifier = obj.modifiers.new("Rounded edges", "BEVEL")
+        modifier.width = bevel
+        modifier.segments = 2
+        obj.modifiers.new("Weighted normals", "WEIGHTED_NORMAL")
+    return paint(obj, material or shade, shade)
+
+
+def mesh(name, points, faces, shade, material=None):
+    data = bpy.data.meshes.new(name)
+    data.from_pydata([(x, -z, h) for x, h, z in points], [], faces)
+    data.update()
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.collection.objects.link(obj)
+    return paint(obj, material or shade, shade)
+
+
+def detail(name, center, size, shade, material=None):
+    # Direct mesh construction keeps the cost of repeated joinery low.
+    points = [tuple(c+s*v/2 for c,s,v in zip(center,size,corner)) for corner in
+              [(-1,-1,-1),(1,-1,-1),(1,-1,1),(-1,-1,1),
+               (-1,1,-1),(1,1,-1),(1,1,1),(-1,1,1)]]
+    return mesh(name, points, [(0,1,2,3),(7,6,5,4),(0,4,5,1),(1,5,6,2),
+                               (2,6,7,3),(3,7,4,0)], shade, material)
+
+
+def tiled_roof(x, h, z, a, b, tile):
+    # A hipped roof built from overlapping courses of curved ceramic tiles.
+    points, faces = [], []
+    rise = 1.46
+    hip = min(a, b*.82)
+    for axis in range(2):
+        depth, span = (a,b) if axis == 0 else (hip,a)
+        rows = round(depth/.31)
+        for side in (-1,1):
+            for row in range(rows):
+                t0, t1 = row/rows, (row+1)/rows
+                length = span - (hip if axis == 0 else a)*t0
+                count = max(1,round(2*length/.255))
+                samples = 8 if abs(z-8)<35 else 3
+                for i in range(count):
+                    base = len(points)
+                    for j in range(samples+1):
+                        u = (i+j/samples)/count*2-1
+                        wave = .032*cos(tau*j/samples)
+                        for t, lip in ((t0,-.052),(t0,.024),(t1,0)):
+                            along = u*(span-(hip if axis == 0 else a)*t)
+                            across = side*(depth*(1-t)+(b-hip if axis else 0))
+                            dx,dz = (across,along) if not axis else (along,across)
+                            points.append((x+dx,h+t*rise+wave+lip,z+dz))
+                        if j:
+                            k = base+j*3
+                            for p in (k,k+1):
+                                face = (p-3,p,p+1,p-2)
+                                faces.append(face if side == (-1 if axis == 0 else 1) else face[::-1])
+    mesh("Kawara courses",points,faces,tile,"Tile "+tile)
+    detail("Ridge cap",(x,h+rise+.065,z),(.26,.18,2*(b-hip)+.3),tile)
+    for sx in (-1,1):
+        for sz in (-1,1):
+            start = Vector((x+sx*a,h+.07,z+sz*b))
+            end = Vector((x,h+rise+.07,z+sz*(b-hip)))
+            line = end-start
+            center = (start+end)/2
+            obj = detail("Hip cap",(0,0,0),(.16,.14,line.length+.09),tile)
+            obj.location = (center.x,-center.z,center.y)
+            obj.rotation_euler = Vector((line.x,-line.z,line.y)).to_track_quat('Y','Z').to_euler()
+    detail("Eaves",(x,h-.085,z),(2*a,.14,2*b),"#493930")
+
+
+def house(x, z, w, d, floors, wall, tile):
+    h = floors * 2.55 + 0.28
+    sign = 1 if x < 0 else -1
+    face = x + sign*w/2
+    wood, trim = "#594137", "#403c3a"
+    def front(name, offset, y, dz, depth, height, width, shade, material=None):
+        return detail(name,(face+sign*offset,y,z+dz),(depth,height,width),shade,material)
+
+    detail("Foundation",(x,0.12,z),(w+0.14,0.52,d+0.14),"#99938a")
+    detail("Plaster",(x,h/2,z),(w,h,d),wall,"Stucco "+wall)
+    # Long eaves parallel to the road with a raised ridge.
+    a,b = w/2+0.64,d/2+0.46
+    if abs(z-8) < 42:
+        tiled_roof(x,h,z,a,b,tile)
+    else:
+        points = [(x+dx,h+dy,z+dz) for dx,dy,dz in
+                  [(-a,0,-b),(a,0,-b),(a,0,b),(-a,0,b),(0,1.5,-b),(0,1.5,b)]]
+        mesh("Ceramic tiles",points,[(0,3,5,4),(1,4,5,2)],tile,"Tile "+tile)
+        mesh("Gables",points,[(0,4,1),(3,2,5),(0,1,2,3)],wood)
+    for side in (-1,1):
+        detail("Fascia",(x+side*a,h-.06,z),(.14,.19,2*b),trim)
+        detail("Rain pipe",(face+sign*.08,h/2,z+side*(d/2-.14)),(.11,h,.11),trim)
+        detail("Side window",(x,1.53,z+side*(d/2+.03)),(1.75,1.14,.09),"#536673","Window")
+        detail("Side awning",(x,2.18,z+side*(d/2+.15)),(2,.09,.46),trim)
+    for floor in range(floors):
+        y = 1.52+floor*2.55
+        for dz in (-d*.275,d*.275):
+            front("Cedar frame",.05,y,dz,.15,1.52,2.04,wood)
+            front("Sliding window",.135,y,dz,.05,1.36,1.88,"#536673","Window")
+            for col in (-.87,0,.87):
+                front("Mullion",.18,y,dz+col,.06,1.36,.055,trim)
+            front("Sill",.16,y-.74,dz,.36,.095,2.14,trim)
+            front("Sun shade",.22,y+.83,dz,.63,.105,2.34,trim)
+        if floor:
+            front("Balcony",.34,y-.93,0,.97,.16,d*.83,trim)
+            front("Handrail",.79,y+.02,0,.08,.07,d*.83,trim)
+            for j in range(-16,17):
+                front("Baluster",.79,y-.47,j*d*.025,.04,.94,.04,trim)
+    front("Entry",.08,1.18,0,.24,2.23,1.27,trim)
+    for j in range(-4,5):
+        front("Cedar slat",.22,1.19,j*.12,.064,2.1,.085,wood)
+    front("Handle",.28,1.16,.41,.06,.49,.04,"#bfafa0")
+    front("Porch",.41,2.37,0,1.07,.16,1.96,trim)
+    front("Step",.38,.08,0,.86,.16,1.62,"#99938a")
+    # Keep the garden inside the gutter and clear of the driveway.
+    for side in (-1,1):
+        l = d/2-.87
+        mid = z+side*(.87+l/2)
+        detail("Garden wall",(-sign*3.07,.26,mid),(.19,.8,l),"#afa99e","Masonry")
+        detail("Coping",(-sign*3.07,.68,mid),(.24,.075,l),"#78756e")
+        detail("Gatepost",(-sign*3.07,.51,z+side*.93),(.32,1.3,.32),trim)
+        detail("Hedge",(-sign*3.57,.61,mid),(.53,.86,l-.24),"#67813f","Hedge")
+        foliage(-sign*3.57,1.16,mid,l,False,True)
+
+
+leaves = Random(101)
+
+
+def foliage(x,h,z,width,pink,hedge=False,density=None):
+    points,faces = [],[]
+    nearby = abs(z-8) < 28
+    if density is None:
+        density = int(width*(50 if nearby else 10)) if hedge else (285 if nearby else 80)
+    for i in range(density):
+        theta = leaves.random()*tau
+        r = leaves.random()**.5*width
+        dx, dz = r*cos(theta),r*sin(theta)
+        y = h+leaves.uniform(-.58,.63)-.28*r*r
+        size = leaves.uniform(.54,1.05) if nearby else leaves.uniform(.94,1.64)
+        if hedge:
+            dx,dz = leaves.uniform(-.39,.39),leaves.uniform(-width*.46,width*.46)
+            y,size = h+leaves.uniform(-.34,.12),leaves.uniform(.43,.74)
+        a = leaves.random()*tau
+        idx = len(points)
+        for u,v in ((-1,-1),(1,-1),(1,1),(-1,1)):
+            points.append((x+dx+u*size*cos(a)/2,y+v*size*.45,z+dz+u*size*sin(a)/2))
+        faces.append(tuple(range(idx,idx+4)))
+    obj = mesh("Leaf sprays",points,faces,"#ffffff","Sakura" if pink else "Leaves")
+    uv = obj.data.uv_layers.new()
+    for i,loop in enumerate(uv.data):
+        loop.uv = ((0,0),(1,0),(1,1),(0,1))[i%4]
+
+
+def tree(x,z,pink=False):
+    h = RANDOM.uniform(3.3,4.25)
+    detail("Trunk",(x,h*.32-.07,z),(.21,h*.64+.14,.21),"#574236")
+    for i in range(6):
+        a = tau*i/6
+        branch = detail("Bough",(x+.51*cos(a),h*.65,z+.51*sin(a)),(.11,1.82,.11),"#574236")
+        # Rotate around the centre of the branch.
+        center = Vector((x+.51*cos(a),-z-.51*sin(a),h*.65))
+        for vertex in branch.data.vertices:
+            vertex.co -= center
+        branch.location = center
+        branch.rotation_euler = (0,.68,-a)
+    foliage(x,h,z,1.94,pink)
+
+
+def bake_cabin():
+    # Store contact shading in vertex colours, keeping UVs free for the PBR maps.
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 48
+    scene.render.bake.target = "VERTEX_COLORS"
+    bpy.ops.object.select_all(action="DESELECT")
+    interior = {"Molded graphite", "Headliner fabric", "Satin dashboard insert",
+                "Satin nickel trim", "Warm ivory roof paint", "Woven seat cloth"}
+    glass = []
+    for obj in scene.objects:
+        if obj.type != "MESH":
+            continue
+        if obj.active_material.surface_render_method == "BLENDED":
+            obj.hide_render = True
+            glass.append(obj)
+        if obj.active_material.name not in interior:
+            continue
+        bpy.context.view_layer.objects.active = obj
+        for modifier in list(obj.modifiers):
+            bpy.ops.object.modifier_apply(modifier=modifier.name)
+        obj.data.color_attributes.new(name="CabinAO", type="BYTE_COLOR", domain="CORNER")
+        obj.select_set(True)
+    bpy.ops.object.bake(type="AO")
+    for obj in bpy.context.selected_objects:
+        for sample in obj.data.color_attributes["CabinAO"].data:
+            # Keep some indirect light even in fully enclosed creases.
+            level = .44 + .56 * sqrt(sample.color[0])
+            sample.color = (level, level, level, 1)
+    for obj in glass:
+        obj.hide_render = False
+
+
+def export(name):
+    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "assets" / f"{name}.blend"), compress=True)
+    if name == "kei-car":
+        bake_cabin()
+    # Keep each glass pane independent so Three.js can sort translucent surfaces.
+    groups = {}
+    for obj in list(bpy.context.scene.objects):
+        if obj.type != "MESH" or obj.parent:
+            continue
+        material = obj.active_material
+        if material.surface_render_method != "BLENDED":
+            groups.setdefault(material, []).append(obj)
+    for material, objects in groups.items():
+        if len(objects) == 1:
+            continue
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in objects:
+            obj.select_set(True)
+            bpy.context.view_layer.objects.active = obj
+            for modifier in list(obj.modifiers):
+                bpy.ops.object.modifier_apply(modifier=modifier.name)
+        bpy.context.view_layer.objects.active = objects[0]
+        bpy.ops.object.join()
+        objects[0].name = f"{name} {material.name}"
+    bpy.ops.export_scene.gltf(
+        filepath=str(ROOT / "public" / "assets" / f"{name}.glb"),
+        export_format="GLB",
+        export_extras=name == "kei-car",
+        export_apply=name == "kei-car",
+        export_vertex_color="ACTIVE" if name == "kei-car" else "MATERIAL",
+    )
+
+
+def neighborhood():
+    layout = loads((ROOT / "assets" / "lesson_layout.json").read_text())
+    edge = layout["laneWidth"]
+    exit_z = layout["drivewayZ"]
+    exit_half_width = layout["drivewayWidth"] / 2
+    lot_left, lot_right = layout["lotLeft"], layout["lotRight"]
+    lot_depth = layout["lotDepth"]
+    lot_width = lot_right - lot_left
+    lot_center = (lot_left + lot_right) / 2
+    road_start, road_end = layout["roadStartZ"], layout["roadEndZ"]
+    road_center = (road_start + road_end) / 2
+    road_length = road_start - road_end
+
+    block("Ground", (0,-0.195,-65), (500,0.36,550), "#829356", "Grass")
+    for side in (-1,1):
+        detail("Driveway edging",(-5.29,.034,exit_z+side*(exit_half_width+.08)),
+               (4.82,.095,.14),"#adaca1")
+    detail("Garden boundary",(12,.73,road_center),(.25,1.5,road_length),
+           "#afa99e","Masonry")
+    for z in (3.6,4.47):
+        foliage(-6.53,.56,z,.85,False,True)
+        detail("Boxwood",(-6.53,.25,z),(.76,.52,.85),"#67813f","Hedge")
+    block("Two-way residential street", (0,-0.10,road_center), (2*edge,0.20,road_length), "#686971","Asphalt")
+    block("Parking lot asphalt", (lot_center,-0.087,exit_z), (lot_width,0.19,lot_depth), "#686971","Asphalt")
+    apron_width = -edge - lot_right
+    block("Driveway apron", ((lot_right-edge)/2,-0.086,exit_z),
+          (apron_width,0.19,2*exit_half_width), "#686971","Asphalt")
+    block("Exit stop line", (layout["stopX"],0.026,exit_z), (0.15,0.024,4.50), "#f5eee0")
+
+    for side in (-1,1):
+        spans = [(road_end, road_start)]
+        if side < 0:
+            spans = [(road_end,exit_z-exit_half_width), (exit_z+exit_half_width,road_start)]
+        for start, end in spans:
+            length, center = end-start, (start+end)/2
+            block("Narrow concrete gutter", (side*(edge+0.20),0.015,center),
+                  (0.40,0.078,length), "#adaca1")
+            block("Road edge stripe", (side*(edge-0.13),0.012,center),
+                  (0.09,0.017,length), "#dedbcb")
+            for z in range(int(start)+2,int(end)-1,5):
+                block("Concrete drain joint", (side*(edge+0.21),0.057,z),
+                      (0.32,0.009,0.034), "#817f75")
+        for i, z in enumerate((17,7,-5,-17,-30,-44,-59,-75,-91,-107,-123,-139)):
+            if side < 0 and z == 7:
+                continue
+            house(side*(6.8+RANDOM.uniform(0,1.2)),z,4.8+RANDOM.random()*1.4,7.0+RANDOM.random()*1.9,
+                  1+(i+int(side>0))%2,
+                  ["#d3c3a6","#f2dfc4","#e5d8bf","#b3a69a","#d7cfc4"][i%5],
+                  ["#3f4b53","#4d5962","#63615d"][i%3])
+            if i%2 == 0 and (side > 0 or z < 0):
+                tree(side*4.06, z-2.1 if z == 17 else z-5.1, pink=i<7 and z!=17)
+        x = side * (edge + 0.78)
+        poles = (17,-8,-31,-56,-84,-109,-135)
+        for z in poles:
+            block("Utility pole", (x,3.35,z), (0.19,6.7,0.19), "#746f64", bevel=0.04)
+            block("Crossarm", (x,6.43,z), (1.35,0.14,0.15), "#69665d")
+        for wire in (-0.49,0,0.49):
+            wire_x = x + wire
+            for tip, end in zip(poles,poles[1:]):
+                for i in range(6):
+                    a,b = i/6,(i+1)/6
+                    za,zb = tip+(end-tip)*a,tip+(end-tip)*b
+                    ha,hb = 6.59-3.8*a*(1-a),6.59-3.8*b*(1-b)
+                    mesh("Utility wire",[(wire_x,ha,za),(wire_x,hb,zb),(wire_x,hb+0.038,zb),(wire_x,ha+0.038,za)],
+                         [(0,1,2,3),(3,2,1,0)],"#555553")
+    for z in range(int(road_start)-3,int(road_end)+2,-6):
+        block("Dashed center marking", (0,0.014,z), (0.09,0.018,2.9), "#eae1ca")
+
+    for side in (-1,1):
+        z = exit_z + side*(lot_depth/2 - 0.21)
+        block("Parking lot curb", (lot_center,0.08,z), (lot_width,0.16,0.20), "#bcb7a6")
+        end_z = z - side*0.44
+        line_z = end_z - side*1.76
+        for i in range(4):
+            x = lot_left + 0.65 + i*2.55
+            block("Individual parking bay line", (x,0.025,line_z), (0.075,0.022,3.52), "#e9e0c9")
+            if i < 3:
+                block("Concrete wheel stop", (x+1.27,0.075,end_z-side*0.36),
+                      (0.86,0.15,0.15), "#aea997", bevel=0.035)
+    for x in (lot_left+0.41,lot_right-0.35):
+        block("Parking lot light post", (x,2.0,exit_z-6.12), (0.12,4.0,0.12), "#5b6360", bevel=0.025)
+        block("Parking lot luminaire", (x,4.0,exit_z-5.86), (0.25,0.10,0.72), "#49565a", bevel=0.04)
+
+    sign_z = exit_z + exit_half_width + 0.18
+    sign_x = layout["stopX"] - 0.54
+    block("Stop sign pole", (sign_x+.085,1.38,sign_z), (0.11,2.76,0.11), "#a9aead")
+    for offset, shade, size, top, tip in ((0,"#f3eee3",0.51,2.78,1.88),
+                                          (-0.018,"#ed2724",0.44,2.72,1.99)):
+        x = sign_x + offset
+        mesh("Inverted triangular stop sign", [(x,top,sign_z-size),(x,top,sign_z+size),(x,tip,sign_z)],
+             [(0,2,1),(0,1,2)],shade)
+    for x,z in ((-6.5,3.14),(4.3,3.25),(-16.6,-1),(-16.4,16),(13,12),(12,-7),(-8,-51),(8,-76),(-10,-96)):
+        tree(x,z,True)
+    tree(4.18,10.36,True)
+    tree(-11.2,.55,False)
+    tree(-14.8,.24,True)
+    for x,z in [(-7,4.3),(-4.8,4.58),(-4.25,11.4),(4.1,5.4),(4.1,9.5)]:
+        foliage(x,.48,z,1.0,False,True)
+    # Rear boundary seen through the interior mirror.
+    detail("Parking boundary",(lot_left-.55,.59,exit_z),(.21,1.21,lot_depth),"#afa99e","Masonry")
+    detail("Garden coping",(lot_left-.55,1.24,exit_z),(.29,.08,lot_depth),"#78756e")
+    for dz in range(-6,7,2):
+        foliage(lot_left-.94,1.58,exit_z+dz,2.1,False,True)
+    tree(lot_left-1.2,exit_z-1.5,True)
+    tree(lot_left-1.7,exit_z+2.9)
+    # Light outer branches overhang the apron and break up the afternoon shadows.
+    foliage(-9.5,4.12,3.03,2.36,False,density=46)
+    foliage(-11.7,4.08,2.51,2.14,False,density=56)
+    export("neighborhood")
+
+
+def set_finish(name, roughness, metallic=0, coat=0, alpha=1):
+    material = materials[name]
+    shader = material.node_tree.nodes["Principled BSDF"]
+    shader.inputs["Roughness"].default_value = roughness
+    shader.inputs["Metallic"].default_value = metallic
+    shader.inputs["Coat Weight"].default_value = coat
+    shader.inputs["Alpha"].default_value = alpha
+    if alpha < 1:
+        material.surface_render_method = "BLENDED"
+
+
+def closed_mesh(name, points, faces, shade, material, smooth=False):
+    obj = mesh(name, points, faces, shade, material)
+    data = bmesh.new()
+    data.from_mesh(obj.data)
+    bmesh.ops.recalc_face_normals(data, faces=list(data.faces))
+    data.to_mesh(obj.data)
+    data.free()
+    for face in obj.data.polygons:
+        face.use_smooth = smooth
+    return obj
+
+
+def loft(name, rings, shade, material):
+    size = len(rings[0])
+    points = [point for ring in rings for point in ring]
+    faces = [tuple(reversed(range(size)))]
+    for start in range(0, len(points) - size, size):
+        for index in range(size):
+            a, b = start + index, start + (index + 1) % size
+            faces.append((a, b, b + size, a + size))
+    faces.append(tuple(range(len(points) - size, len(points))))
+    return closed_mesh(name, points, faces, shade, material, smooth=True)
+
+
+def trim(name, points, radius, shade, material, loop=False):
+    curve = bpy.data.curves.new(name, "CURVE")
+    curve.dimensions = "3D"
+    curve.resolution_u = 2
+    curve.bevel_depth = radius
+    curve.bevel_resolution = 5 if "wheel" in name.lower() else 3
+    curve.use_fill_caps = True
+    spline = curve.splines.new("POLY")
+    spline.points.add(len(points) - 1)
+    for point, (x, h, z) in zip(spline.points, points):
+        point.co = (x, -z, h, 1)
+    spline.use_cyclic_u = loop
+    obj = bpy.data.objects.new(name, curve)
+    bpy.context.collection.objects.link(obj)
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.convert(target="MESH")
+    return paint(bpy.context.object, material, shade)
+
+
+def rim_profile(name, center, profile, shade, material, sides=40):
+    x, h, z = center
+    rings = [[(x + offset, h + radius * cos(i * tau / sides), z + radius * sin(i * tau / sides))
+              for i in range(sides)] for offset, radius in profile]
+    return loft(name, rings, shade, material)
+
+
+def shape_panel(name, corners, shade, material):
+    return mesh(name, corners, [tuple(range(len(corners)))], shade, material)
+
+
+def steering_wheel(steering_z):
+    """Wheel-local millimetres: X right, Y up the rim, Z toward driver."""
+    pivot = bpy.data.objects.new("SteeringWheel", None)
+    bpy.context.collection.objects.link(pivot)
+    pivot.location = (.327, -steering_z, 1.090)
+    pivot.rotation_euler.x = 1.201
+    batches = {}
+    leather, satin, shell = "Molded graphite", "Steering satin nickel", "Control surrounds"
+    thread, marker, keys, ink = "Rim stitching", "Wheel marker", "Steering keys", "Key markings"
+    palette = {leather:"#233038", satin:"#bbbcb9", shell:"#151921", thread:"#b49d7e",
+               marker:"#ffce52", keys:"#41464d", ink:"#e4e5dd"}
+
+    def surface(material, rings, loop=False, caps=True):
+        points, faces = batches.setdefault(material, ([], []))
+        base, n = len(points), len(rings[0])
+        for row in rings:
+            points.extend((x*.001,z*.001,-y*.001) for x,y,z in row)
+        for i in range(len(rings) if loop else len(rings)-1):
+            a = base+i*n
+            b = base+((i+1) % len(rings))*n
+            # Two points form an open ribbon (stitches), not a closed tube.
+            for j in range(1 if n == 2 else n):
+                k = (j+1) % n
+                faces.append((a+j,a+k,b+k,b+j))
+        if caps and not loop:
+            faces.append(tuple(range(base+n-1,base-1,-1)))
+            faces.append(tuple(range(len(points)-n,len(points))))
+
+    def rounded(v, power):
+        return (1 if v >= 0 else -1)*abs(v)**power
+
+    def contour(rx, ry, power=.55, steps=32):
+        for j in range(steps):
+            a = tau*j/steps
+            yield rx*rounded(cos(a),power), ry*rounded(sin(a),power)
+
+    def pad(material, x, y, z, w, h, depth, tilt=0, taper=0, power=.45):
+        # Rounded edges, a shallow crown and a narrower lower shoulder.
+        profile = ((0,.83),(.18,.98),(.45,1),(.75,.98),(.94,.88),(1,.58))
+        surface(material, [[(x+u*(1+taper*v/h),y+v+tilt*u,z+d*depth)
+                            for u,v in contour(w*r,h*r,power)] for d,r in profile])
+
+    def rim(a, b, extra=0):
+        # The outside circle stays fixed. Thumb rests swell inward near ten and two.
+        side = sin(a)
+        thumb = 11*exp(-((side-.43)/.16)**2) + 4*exp(-((side+.20)/.27)**2)
+        fingers = 1.5*sin(36*a)*abs(cos(a))**8*max(0,-sin(b))
+        radius = 173-thumb/2 + (19+thumb/2+extra)*cos(b)
+        depth = (19.6+thumb*.36+extra+fingers)*sin(b)
+        return (radius*cos(a),radius*sin(a),depth)
+
+    surface(leather, [[rim(tau*i/224,tau*j/32) for j in range(32)]
+                      for i in range(224)],loop=True)
+    surface(marker, [[rim(pi/2+.19*(i/10-.5),tau*j/32,.65) for j in range(32)]
+                     for i in range(11)],caps=False)
+    # The seam follows the variable profile, including the thumb bolsters.
+    for i in range(164):
+        a = i*tau/164
+        if abs(a-pi/2) < .11:
+            continue
+        for b in (1.99,2.21):
+            surface(thread, [[rim(a+offset,b+db,.38) for db in (-.03,.03)]
+                             for offset in (0,.024)],caps=False)
+
+    for s in (-1,1):
+        # Blend the spokes into the rim, leaving the cluster visible above.
+        sections = [(38,-8,-7,36,18),(61,-7,-5,34,17),(87,-5,-3,29,16),
+                    (116,-2,-1,25,15),(139,0,0,22,16),(151,0,0,25,17),
+                    (161,0,0,32,18),(170,0,0,33,17)]
+        surface(leather,[[(s*x,y+u,z+v) for u,v in contour(h,d,.69)]
+                         for x,y,z,h,d in sections])
+        # Swept metal lower lip, switch recess and two pairs of keys.
+        surface(satin,[[(s*x,y+u,z+v) for u,v in contour(h,3,.5,16)]
+                       for x,y,z,h in [(47,-37,10,7),(68,-34,12,6),(99,-28,14,4),
+                                       (126,-22,13,3),(151,-17,11,2)]])
+        pad(shell,s*102,-3,10,40,22,7,s*.09,.06)
+        for col in (-1,1):
+            for row in (-1,1):
+                x,y = s*(102+col*16), -3+row*9+col*1.5
+                pad(keys,x,y,16,15,8.2,4,s*.09)
+                if col == -1:
+                    pad(ink,x,y,20,4,.78,.32,s*.09)
+                    if row == 1:
+                        pad(ink,x,y,20,.78,4,.32)
+                else:
+                    for half in (-1,1):
+                        pad(ink,x+half*2.25,y,20,2.6,.85,.32,-half*row*.78)
+        # Forked lower spoke with black inset and brushed edges.
+        for material,offset,width in ((leather,0,1),(satin,12,.39)):
+            surface(material,[[(s*(x+u),y,z+offset+v) for u,v in contour(w*width,d*width,.65,20)]
+                              for y,x,z,w,d in [(-34,44,-6,19,17),(-60,32,-5,14,16),
+                                                (-97,20,-3,10,14),(-135,14,-1,9,14),
+                                                (-154,16,0,14,16),(-169,18,0,16,15)]])
+
+    pad(shell,0,-5,-32,76,55,51,taper=.14,power=.67)
+    pad(leather,0,-5,9,72,51,26,taper=.15,power=.66)
+    # Small original oval badge with a raised mountain line.
+    pad(satin,0,-3,34,21,13,2.6,power=1)
+    pad(shell,0,-3,36,18.6,10.6,1.2,power=1)
+    for x1,y1,x2,y2 in [(-13,-7,-3,3),(-3,3,6,-7),(1,-1,6,3),(6,3,13,-7)]:
+        surface(satin,[[(x,y+u,37.8+v) for u,v in contour(1.5,.7,.8,12)]
+                       for x,y in [(x1,y1),(x2,y2)]])
+
+    for material,(points,faces) in batches.items():
+        obj = closed_mesh("Wheel "+material,points,faces,palette[material],material,smooth=True)
+        obj.parent = pivot
+    set_finish(satin,roughness=.33,metallic=.62)
+    set_finish(shell,roughness=.32,coat=.22)
+
+
+def car():
+    paint_color = "#c8bda1"
+    roof_color = "#e7dfc8"
+    dark = "#233038"
+    rubber = "#24282a"
+    alloy = "#a8acac"
+    glass = "#526a72"
+    line = "#60594d"
+    # Visual axle positions keep both overhangs short within the lesson footprint.
+    axles = (-1.257, 1.324)
+    # Perspective-adjusted reference: 1.067 front/rear door width and
+    # 0.258 fixed/main clear glass width at mid-height, excluding seals.
+    front_seam, b_post, c_post = -.767, .135, .980
+    divider = -.932
+    divider_top = -.745
+    # All front-row fittings follow the driver eye along the car's longitudinal axis.
+    eye_z = -.23
+    steering_z = eye_z - .447
+    dash_z = eye_z - .62
+    seat_z = eye_z - .051
+    mirror_z = -.818
+    # Build in body coordinates. Raise the axles within the arches, then
+    # place the entire assembly on the original tyre contact plane.
+    suspension_drop = .070
+    wheel_height = .295 + suspension_drop
+
+    # The GLB axes are X across the car, Y up, and negative Z toward the nose.
+    def painted(name, position, size, bevel=0.02):
+        return block(name, position, size, paint_color, "Champagne pearl paint", bevel)
+
+    def dark_part(name, position, size, bevel=0.012):
+        return block(name, position, size, dark, "Molded graphite", bevel)
+
+    def body_ring(z, width, belt, base):
+        # Recess the floor between the sills instead of carrying the hood across the cabin.
+        cabin = -1.24 <= z <= 1.50
+        inner = .695 if cabin else belt+.018
+        center = .695 if cabin else belt+.027
+        return [
+            (-width * 0.90, base, z), (width * 0.90, base, z),
+            (width * 0.99, base + 0.035, z), (width, belt - 0.10, z),
+            (width * 0.98, belt - 0.03, z), (width * 0.92, belt, z),
+            (width*.89,belt+.004,z), (width*.87,inner,z), (0,center,z),
+            (-width*.87,inner,z), (-width*.89,belt+.004,z), (-width*.92,belt,z),
+            (-width * 0.98, belt - 0.03, z), (-width, belt - 0.10, z),
+            (-width * 0.99, base + 0.035, z),
+        ]
+
+    sections = [
+        (-1.752,.66,.975,.46), (-1.732,.702,1.006,.46),
+        (-1.665,.750,1.042,.62), (-1.51,.767,1.048,.68),
+        (-1.39,.774,1.066,.69), (-1.321,.777,1.073,.69), (-1.24,.78,1.103,.69),
+        (-.46,.788,1.121,.69), (0,.792,1.13,.69),
+        (.53,.793,1.143,.69), (1.10,.793,1.157,.69),
+        (1.50,.781,1.157,.69), (1.68,.756,1.153,.54),
+        (1.743,.69,1.114,.49),
+    ]
+    loft("Stamped body and hood", [body_ring(*section) for section in sections], paint_color, "Champagne pearl paint")
+
+    def body_width(z):
+        for (a, wa, _, _), (b, wb, _, _) in zip(sections, sections[1:]):
+            if a <= z <= b:
+                return wa + (wb - wa) * (z - a) / (b - a)
+        raise ValueError(f"Outside the body: {z}")
+
+    for side in (-1, 1):
+        rings = []
+        for index in range(129):
+            z = -1.71 + 3.42 * index / 128
+            wheel_offset = min(abs(z - axle_z) for axle_z in axles)
+            bottom = wheel_height + sqrt(.326**2 - wheel_offset**2) if wheel_offset < .326 else .295
+            width = body_width(z)
+            outer = width * (0.94 if wheel_offset > 0.345 else 0.985)
+            rings.append([
+                (side * width, .738, z), (side * width * 0.992, .716, z),
+                (side * outer, bottom + 0.014, z), (side * (outer - 0.021), bottom, z),
+                (side * (outer - 0.065), bottom + 0.013, z), (side * (width - 0.067), .738, z),
+            ])
+        loft("Sculpted doors and open wheel arches", rings, paint_color, "Champagne pearl paint")
+        for axle_z in axles:
+            arch_trim = [(side * (body_width(axle_z + 0.327 * cos(a)) * 0.988),
+                          wheel_height + sin(a) * 0.326, axle_z + cos(a) * 0.327)
+                         for a in (pi * i / 25 for i in range(26))]
+            trim("Wheel arch edging", arch_trim, 0.008, dark, "Molded graphite")
+
+        for z in (front_seam, b_post, c_post):
+            x = side * (body_width(z) + 0.004)
+            # Stop each door seam at the wheel arch or the lower sill.
+            offset = min(abs(z - axle) for axle in axles)
+            bottom = wheel_height + sqrt(max(0, .327**2 - offset**2)) if offset < .327 else .393
+            trim("Door shut line", [(x*.951,1.123,z), (x,1.059,z), (x,.74,z),
+                                    (x*(.988 if offset < .327 else .953),bottom,z)], .004, line, "Body panel seals")
+        trim("Lower door seam", [(side * body_width(z) * .958, .393, z)
+                                 for z in (front_seam, -.46, 0, b_post, .53, c_post)],
+             .004, line, "Body panel seals")
+        for z in (b_post-.13, b_post+.13):
+            x = side * (body_width(z) + 0.001)
+            dark_part("Door handle recess", (x, 1.044, z), (0.033, 0.052, 0.155))
+            painted("Door handle", (x + side * 0.017, 1.050, z), (0.032, 0.025, 0.132))
+        dark_part("Mirror stalk", (side * 0.738, 1.169, divider+.042), (0.162, 0.055, 0.096), 0.026)
+        painted("Side mirror housing", (side * 0.848, 1.203, divider+.042), (0.187, 0.107, 0.123), 0.045)
+        block("Side mirror glass", (side * 0.849, 1.203, divider+.108), (0.142, 0.069, 0.011), "#83969b", "Mirror inserts", 0.005)
+
+    def window(name, corners, opacity=0.24):
+        trim(f"{name} weather seal", corners, 0.015, dark, "Molded graphite", loop=True)
+        return shape_panel(name, corners, glass, f"Automotive glazing {opacity}")
+
+    # The fixed quarter light and sliding door share the same belt as the front door.
+    for side in (-1,1):
+        def edge(x,h,z):
+            return side*x,h,z
+
+        window("Front quarter glass", [
+            edge(.73,1.122,-1.275),edge(.733,1.134,divider-.041),
+            edge(.692,1.597,divider_top-.041),edge(.685,1.595,-.954)])
+        side_windows = [
+            [edge(.733,1.134,divider+.041),edge(.741,1.158,b_post-.102),
+             edge(.702,1.61,b_post-.102),edge(.692,1.598,divider_top+.041)],
+            [edge(.741,1.158,b_post+.102),edge(.739,1.175,c_post-.079),
+             edge(.702,1.602,c_post-.079),edge(.702,1.61,b_post+.102)],
+            [edge(.739,1.175,c_post+.079),edge(.729,1.18,1.46),edge(.721,1.20,1.501),
+             edge(.714,1.24,1.515),edge(.696,1.475,1.491),edge(.694,1.53,1.46),
+             edge(.695,1.572,1.414),edge(.702,1.595,c_post+.079)],
+        ]
+        for index, corners in enumerate(side_windows):
+            window(f"Side window {index + 1}", corners, .24 if index == 0 else .66)
+        trim("Front pillar", [edge(.73,1.082,-1.321),edge(.684,1.605,-1.00)], .046,
+             dark,"Molded graphite")
+        trim("Quarter light divider",[edge(.733,1.113,divider),edge(.692,1.623,divider_top)],
+             .041,dark,"Molded graphite")
+        for z,width in ((b_post,.204),(c_post,.158)):
+            dark_part("Blackout pillar",edge(.722,1.38,z),(.05,.49,width),.012).rotation_euler.y = -side*.085
+        painted("Tailgate pillar",edge(.69,1.37,1.578),(.121,.495,.16),.055).rotation_euler.x = -.09
+        trim("Roof side rail",[edge(.69,1.625,-1.005),edge(.71,1.647,-.22),
+             edge(.71,1.635,1.26),edge(.689,1.60,1.573)],.042,roof_color,"Warm ivory roof paint")
+        trim("Window sill molding",[edge(.73,1.105,-1.286),edge(.733,1.12,front_seam),
+             edge(.741,1.144,b_post),edge(.739,1.161,c_post),edge(.729,1.165,1.47)],
+             .018,dark,"Molded graphite")
+        trim("Sliding door rail",[edge(.794,.785,c_post),edge(.785,.785,1.50),
+             edge(.766,.784,1.64)],.012,line,"Body panel seals")
+
+    windshield = [(-.709,1.10,-1.321),(.709,1.10,-1.321),
+                  (.672,1.596,-1.00),(-.672,1.596,-1.00)]
+    window("Windscreen",windshield,.12)
+    rear_glass = [(-.657,1.176,1.684),(.657,1.176,1.684),
+                  (.647,1.57,1.599),(-.647,1.57,1.599)]
+    window("Heated rear glass",rear_glass,.33)
+    for i in range(1,9):
+        f = i/9
+        h,z = 1.176+.394*f,1.684-.085*f
+        trim("Rear window demister",[(-.632,h,z),(.632,h,z)],.0019,"#75685a","Glass demister traces")
+
+    def mount(name, center, parts=()):
+        pivot = bpy.data.objects.new(name, None)
+        bpy.context.collection.objects.link(pivot)
+        x, h, z = center
+        pivot.location = (x, -z, h)
+        bpy.context.view_layer.update()
+        for part in parts:
+            part.parent = pivot
+            part.matrix_parent_inverse = pivot.matrix_world.inverted()
+
+    # Keep the blade travel parallel to the actual glass.
+    _, sill, base_z = windshield[0]
+    _, header, top_z = windshield[2]
+    slope = (top_z-base_z)/(header-sill)
+    def blade_point(x,h):
+        return x,h,base_z+(h-sill)*slope-.014
+    for x, name in ((-.035,"LeftWiper"),(.570,"RightWiper")):
+        base = blade_point(x,sill+.003)
+        mount(name,base,[
+            trim("Wiper arm",[base,blade_point(x-.22,sill+.011),blade_point(x-.31,sill+.013)],
+                 .007,dark,"Molded graphite"),
+            trim("Wiper blade",[blade_point(x-.09,sill+.012),blade_point(x-.50,sill+.024)],
+                 .010,"#171c20","Wiper rubber"),
+        ])
+        bpy.data.objects[name]["glassSlope"] = slope
+    for side, name in ((-1, "WiperStalk"), (1, "SignalStalk")):
+        base = (0.327, 1.095, steering_z-.069)
+        grip = 0.327 + side * 0.244
+        mount(name, base, [
+            trim("Column switch", [base,(0.327+side*0.17,1.116,steering_z-.073),(grip,1.116,steering_z-.073)],
+                 0.012, dark, "Molded graphite"),
+            dark_part("Switch grip", (grip,1.116,steering_z-.073), (0.106,0.038,0.04), 0.014),
+            block("Switch band", (grip+side*0.026,1.116,steering_z-.073), (0.005,0.039,0.041),
+                  "#adb7b8", "Switch trim", 0.002),
+        ])
+    trim("Rear hatch wiper",[(-.08,1.212,1.695),(.1,1.24,1.690),(.45,1.25,1.688)],
+         .008,dark,"Molded graphite")
+
+    def roof_ring(z,w,h):
+        return [(-w*.985,h-.126,z),(w*.985,h-.126,z),(w,h-.065,z),(w,h,z),(w*.94,h+.045,z),
+                (w*.76,h+.063,z),(0,h+.076,z),(-w*.76,h+.063,z),(-w*.94,h+.045,z),(-w,h,z),(-w,h-.065,z)]
+    loft("High wagon roof",[roof_ring(*r) for r in [
+        (-1.046,.642,1.711),(-1.00,.698,1.732),(-.86,.717,1.742),
+        (-.29,.724,1.766),(.86,.725,1.761),(1.38,.716,1.733),
+        (1.584,.69,1.710),(1.628,.653,1.693)]],roof_color,"Warm ivory roof paint")
+    block("High-mounted stop lamp",(0,1.695,1.636),(.38,.03,.021),"#a52330","Red lamp lens",.009)
+    trim("Roof antenna",[(0,1.819,1.17),(0,1.848,1.21),(0,1.892,1.32)],.009,dark,"Molded graphite")
+
+    for side in (-1, 1):
+        for z in axles:
+            tire_center = (side * 0.653, wheel_height, z)
+            tire_profile = [(-0.090,0.17), (-0.093,0.244), (-0.080,0.276), (-0.055,0.292),
+                            (0.055,0.292), (0.080,0.276), (0.093,0.244), (0.090,0.17)]
+            rim_profile("Radial tire", tire_center, tire_profile, rubber, "Tire rubber")
+            rim_profile("Cast rim", (side * 0.725,wheel_height,z), [
+                (-0.022,0.153), (0.022,0.153), (0.026,0.141)], alloy, "Machined wheel alloy")
+            rim_profile("Dark wheel dish", (side * 0.751,wheel_height,z), [
+                (-0.004,0.137), (0.004,0.137)], "#465054", "Wheel recesses")
+            for ring in (-0.031, 0.0, 0.031):
+                groove = [(tire_center[0]+ring, wheel_height + 0.291*cos(a),z+0.291*sin(a))
+                          for a in (i*tau/40 for i in range(40))]
+                trim("Tire tread groove", groove, 0.0028, "#15191b", "Tread grooves", loop=True)
+            for index in range(8):
+                angle = index * tau / 8
+                start = (side*0.760, wheel_height+0.038*cos(angle), z+0.038*sin(angle))
+                end = (side*0.764, wheel_height+0.134*cos(angle+0.10), z+0.134*sin(angle+0.10))
+                trim("Alloy spoke", [start, end], 0.012, alloy, "Machined wheel alloy")
+            rim_profile("Center cap", (side * 0.766,wheel_height,z), [
+                (-0.009,0.042), (0.009,0.040)], "#afbab9", "Machined wheel alloy", sides=20)
+
+        x = side*.555
+        dark_part("Headlamp bezel",(x,.844,-1.716),(.307,.235,.124),.044)
+        block("Headlamp lens",(x,.847,-1.773),(.272,.192,.036),"#cbd9de","Headlamp lenses",.017)
+        for h in (.79,.899):
+            block("LED light guide",(x,h,-1.794),(.227,.018,.008),"#fff8df","Headlamp guide",.004)
+        block("Front indicator",(side*.666,.844,-1.795),(.027,.075,.009),"#cf7b27","Amber reflector",.004)
+        x = side*.675
+        dark_part("Tail lamp housing",(x,1.088,1.683),(.132,.83,.113),.034)
+        block("Vertical tail lamp",(x,1.092,1.739),(.100,.795,.05),"#a52330","Red lamp lens",.024)
+        for h in (.808,.948,1.088,1.228,1.368):
+            block("Tail lamp optical strip", (x,h,1.764), (0.098,0.017,0.010), "#ef6d58", "Red lamp light guide", 0.005)
+        block("Rear combination turn and reverse lamp", (x,.74,1.764),
+              (0.101,0.025,0.015), "#e0d3ab", "Reverse lamp lenses", 0.006)
+    painted("Radiused front bumper", (0,0.436,-1.656), (1.430,0.237,0.19), 0.076)
+    painted("Radiused rear bumper", (0,0.443,1.70), (1.437,0.237,0.152), 0.065)
+    dark_part("Front intake recess", (0,0.435,-1.773), (0.855,0.115,0.039), 0.035)
+    dark_part("Rear lower valance", (0,0.384,1.742), (0.907,0.106,0.106), 0.037)
+    dark_part("Upper radiator slit", (0,.863,-1.753), (.817,.185,.053), .023)
+    for h,z,width in ((0.426,-1.795,0.758),(0.450,-1.795,0.776),(.812,-1.781,.76),(.866,-1.781,.76),(.919,-1.781,.76)):
+        block("Satin grille slat", (0,h,z), (width,0.010,0.007), "#727b7d", "Satin nickel trim", 0.003)
+    block("Hatch garnish", (0,0.803,1.736), (0.757,0.084,0.069), "#415052", "Hatch trim", 0.031)
+    block("Rear hatch release", (0,0.783,1.779), (0.219,0.025,0.017), dark, "Molded graphite", 0.006)
+    for z in (-1.795,1.798):
+        dark_part("Number plate mount", (0,0.607,z*.982), (0.335,0.165,0.084), 0.008)
+        block("Yellow kei number plate", (0,0.607,z+0.013*(1 if z>0 else -1)), (0.303,0.137,0.012),
+              "#dfb54b", "Yellow number plate", 0.007)
+    bpy.ops.object.text_add(location=(0,-1.820,0.606), rotation=(pi/2,0,0))
+    number = bpy.context.object
+    number.name = "Rear registration number"
+    number.data.body = "27·53"
+    number.data.size = 0.083
+    number.data.align_x = "CENTER"
+    number.data.align_y = "CENTER"
+    bpy.ops.object.convert(target="MESH")
+    paint(bpy.context.object, "Plate lettering", "#28372e")
+
+    dark_part("Cabin floor",(0,.745,.275),(1.39,.08,2.44),.018)
+    for side in (-1,1):
+        dark_part("Door lining",(side*.695,.941,.114),(.083,.386,2.758),.016)
+        dark_part("Mirror base",(side*.723,1.121,divider+.042),(.075,.137,.111),.019)
+        dark_part("Seat pedestal",(side*.348,.824,seat_z),(.435,.111,.393),.018)
+        dark_part("Lower sill",(side*.718,.287,.03),(.058,.045,1.854),.014)
+        for axle in axles:
+            dark_part("Inner wheel well",(side*.50,wheel_height+.169,axle),(.112,.337,.716),.065)
+
+    # Only a narrow shelf remains above the belt. The cowl slopes down to the sill.
+    profile = [(-1.301,.939),(-1.301,1.096),(-1.266,1.086),(dash_z-.163,1.020),
+               (dash_z-.019,1.020),(dash_z,1.012),(dash_z,.890),(dash_z-.018,.878),(-1.256,.878)]
+    if any(z <= base_z+(h-sill)*slope for z,h in profile):
+        raise ValueError("Dashboard protrudes through the windscreen")
+    count = len(profile)
+    closed_mesh("Dashboard",[(x,h,z) for x in (-.686,.686) for z,h in profile],
+                [tuple(range(count)),tuple(range(count,2*count))] +
+                [(j,(j+1)%count,(j+1)%count+count,j+count) for j in range(count)],
+                dark,"Molded graphite")
+    # Export the actual mounting points for the Three.js camera and live displays.
+    mount("DriverEye", (.327,1.35,eye_z))
+    mount("VentMount", (0,.976,dash_z+.0005))
+    mount("PanelMount", (.327,1.089,dash_z-.0945))
+    mount("MirrorMount", (0,1.49,mirror_z+.024))
+    block("Dashboard reveal",(0,.932,dash_z),(1.345,.006,.002),"#ada798","Satin dashboard insert")
+    dark_part("Center console",(-.035,.848,dash_z+.128),(.184,.158,.284),.009)
+    dark_part("Display stand",(.327,1.035,dash_z-.112),(.148,.04,.026),.005)
+    block("Digital instrument frame",(.327,1.089,dash_z-.103),(.334,.095,.016),
+          "#13161a","Display frame",.006)
+    trim("Steering column",[(.327,.969,dash_z-.047),(.327,1.09,steering_z-.021)],.038,dark,"Molded graphite")
+    for x in (-0.348,0.348):
+        block("Cloth seat cushion", (x,0.939,seat_z), (0.495,0.151,0.482), "#454946", "Woven seat cloth", 0.065)
+        back = block("Cloth seat back", (x,1.083,seat_z+.203), (0.494,0.442,0.153), "#454946", "Woven seat cloth", 0.066)
+        back.rotation_euler.x = -0.14
+        block("Seat headrest", (x,1.333,seat_z+.248), (0.264,0.179,0.125), "#454946", "Woven seat cloth", 0.050)
+    block("Rear bench", (0,0.985,.804), (1.277,0.241,0.435), "#454946", "Woven seat cloth", 0.063)
+    block("Rear backrest", (0,1.123,.999), (1.223,0.351,0.134), "#454946", "Woven seat cloth", 0.053)
+    for side in (-1,1):
+        block("Rear headrest",(side*.35,1.364,1.02),(.267,.164,.122),"#454946","Woven seat cloth",.042)
+    steering_wheel(steering_z)
+    dark_part("Interior rear-view mirror", (0,1.49,mirror_z), (0.263,0.064,0.034), 0.020)
+    block("Rear-view mirror insert", (0,1.49,mirror_z+.019), (0.235,0.044,0.007), "#79888a", "Mirror inserts", 0.004)
+    trim("Interior mirror stalk", [(0,1.604,mirror_z-.047),(0,1.511,mirror_z-.011)],
+         0.010, dark, "Molded graphite")
+
+    set_finish("Champagne pearl paint", roughness=0.30, metallic=0.20, coat=0.54)
+    set_finish("Warm ivory roof paint", roughness=0.32, metallic=0.13, coat=0.43)
+    set_finish("Machined wheel alloy", roughness=0.34, metallic=0.49)
+    set_finish("Red lamp lens", roughness=0.23, coat=0.30)
+    set_finish("Headlamp lenses", roughness=0.23, coat=0.25)
+    for alpha in (0.12,0.24,0.33,0.66):
+        set_finish(f"Automotive glazing {alpha}", roughness=0.21, alpha=alpha)
+    bpy.context.view_layer.update()
+    for side in (-1,1):
+        trim("Pillar upholstery",[(side*.694,1.10,-1.287),(side*.658,1.596,-.974)],.039,
+             "#d6c5ac","Headliner fabric")
+    block("Cabin roof liner",(0,1.603,.26),(1.34,.034,2.51),"#bcab92","Headliner fabric",.016)
+    for obj in bpy.context.scene.objects:
+        if obj.parent is None:
+            obj.location.z -= suspension_drop
+    bpy.context.view_layer.update()
+    export("kei-car")
+
+
+if __name__ == "__main__":
+    generators = {"neighborhood": neighborhood, "kei-car": car}
+    parser = ArgumentParser()
+    parser.add_argument("asset", choices=generators, nargs="?")
+    args = parser.parse_args(argv[argv.index("--") + 1:] if "--" in argv else [])
+    selected = (args.asset,) if args.asset else generators
+    for name in selected:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.context.preferences.filepaths.save_version = 0
+        materials.clear()
+        generators[name]()

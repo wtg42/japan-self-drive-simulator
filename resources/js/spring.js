@@ -1,0 +1,387 @@
+import * as THREE from 'three';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { road } from './driving.js';
+
+// Local Poly Haven CC0 assets, https://polyhaven.com/license
+// Set the repeat width in metres, independently of render resolution.
+const surfaces = {
+  Asphalt: { asset: 'asphalt_04', width: 4.04, normal: .65, tint: '#bdbabb' },
+  Masonry: { asset: 'concrete_block_wall_02', width: 2, normal: .85, tint: '#ffffff', gain: 5.3 },
+  Stucco: { asset: 'plastered_wall_04', width: 3.2, normal: .85, gain: 2.95 },
+  Leather: { asset: 'leather_white', width: .48, normal: 1.2, tint: '#56647b' },
+};
+
+export async function loadSurfaces(loader = new THREE.TextureLoader()) {
+  const result = {};
+  await Promise.all(Object.entries(surfaces).map(async ([kind, {asset}]) => {
+    const textures = await Promise.allSettled(['diff','nor_gl','rough'].map(channel =>
+      loader.loadAsync(`/assets/${asset}_${channel}_1k.jpg`)));
+    if (textures.some(texture => texture.status === 'rejected')) {
+      for (const texture of textures) texture.value?.dispose();
+      console.warn(`Using generated fallback for ${asset}`);
+      return;
+    }
+    const [map, normalMap, roughnessMap] = textures.map(({value}) => {
+      value.wrapS = value.wrapT = THREE.RepeatWrapping;
+      value.anisotropy = 4;
+      return value;
+    });
+    map.colorSpace = THREE.SRGBColorSpace;
+    result[kind] = { map, normalMap, roughnessMap };
+  }));
+  return result;
+}
+
+export async function loadDaylight() {
+  try {
+    const sky = await new HDRLoader().loadAsync('/assets/kloofendal_48d_partly_cloudy_puresky_1k.hdr');
+    sky.mapping = THREE.EquirectangularReflectionMapping;
+    return sky;
+  } catch {
+    console.warn('Using generated sky');
+    return null;
+  }
+}
+
+function generator(seed) {
+  return () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296);
+}
+
+function texture(size, paint) {
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+  const random = generator(107);
+  paint(canvas.getContext('2d'), size, random);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+  return map;
+}
+
+function sprays(pink) {
+  const colors = pink ? ['#bc6581','#e592a5','#ffbcc4','#ffdbdc','#fff1ea']
+    : ['#203921','#415830','#60783a','#90a150','#b5bb77'];
+  return texture(256, (ctx, size, rand) => {
+    for (let i = 0; i < 46; i++) {
+      const a = rand()*Math.PI*2, r = Math.sqrt(rand())*95;
+      const x = size/2 + Math.cos(a)*r, y = size/2 + Math.sin(a)*r;
+      const light = rand()*1.8 + (size-y)/89;
+      for (let j = 0; j < 56; j++) {
+        const dx = (rand()-.5)*39, dy = (rand()-.5)*39;
+        ctx.fillStyle = colors[THREE.MathUtils.clamp(Math.floor(light + rand() - dy/18), 0, 4)];
+        ctx.beginPath();
+        ctx.ellipse(x+dx,y+dy,2+rand()*4,1.8+rand()*2,rand()*Math.PI,0,Math.PI*2);
+        ctx.fill();
+      }
+    }
+  });
+}
+
+// Scatter a few small drifts along the curb, leaving the centre of the exit clear.
+function fallenPetals(scene) {
+  const random = generator(342);
+  const petals = new THREE.InstancedMesh(
+    new THREE.CircleGeometry(1,6),
+    new THREE.MeshBasicMaterial({color:0xffb8be}), 480,
+  );
+  const petal = new THREE.Object3D();
+  for (let i=0; i<petals.count; i++) {
+    const side = i%5 ? -1 : 1;
+    const edge = random()**2;
+    petal.position.set(road.lotRight+.1+random()*(road.stopX-road.lotRight-.55),.012,
+      road.drivewayZ+side*(road.drivewayWidth/2-.08-edge*1.25));
+    petal.rotation.set(-Math.PI/2,0,random()*Math.PI);
+    petal.scale.set(.009+random()*.015,.008+random()*.006,1);
+    petal.updateMatrix();
+    petals.setMatrixAt(i,petal.matrix);
+  }
+  scene.add(petals);
+}
+
+// A sparse outer canopy writes only to the cached sunlight shadow map.
+// The gaps between leaf clusters let small pools of light reach the apron.
+function addCanopyShade(scene) {
+  const map = texture(512,(ctx, size, random) => {
+    ctx.fillStyle = '#fff';
+    for (let i=0; i<260; i++) {
+      const angle = random()*Math.PI*2;
+      const r = Math.sqrt(random())*217;
+      const x = size/2+Math.cos(angle)*r;
+      const y = size/2+Math.sin(angle)*r;
+      for (let j=0; j<20; j++) {
+        ctx.beginPath();
+        ctx.ellipse(x+random()*54-27,y+random()*54-27,3+random()*7,2+random()*3,
+          random()*Math.PI,0,Math.PI*2);
+        ctx.fill();
+      }
+    }
+  });
+  const shade = new THREE.Mesh(new THREE.PlaneGeometry(9,7),
+    new THREE.MeshBasicMaterial({map, alphaTest:.45, side:THREE.DoubleSide,
+      colorWrite:false, depthWrite:false}));
+  shade.rotation.x = -Math.PI/2;
+  shade.position.set(road.startX+2.35,4.4,road.drivewayZ-5.34);
+  shade.castShadow = true;
+  scene.add(shade);
+}
+
+function finish(kind) {
+  return texture(kind === 'Asphalt' ? 1024 : 256, (ctx, n, rand) => {
+    const pixels = ctx.createImageData(n,n);
+    const grain = { Asphalt: 84, Leather: 44, Headliner: 21, Grass: 92, Hedge: 135, Stucco: 36 }[kind] ?? 45;
+    for (let y=0; y<n; y++) {
+      for (let x=0; x<n; x++) {
+        let v = 247 - grain*rand();
+        if (kind === 'Tile') v *= (.83+.16*Math.cos(x*Math.PI/8)) * (y%32<4 ? .54 : 1);
+        if (kind === 'Masonry' && (y%32<2 || (x+32*Math.floor(y/32))%64<2)) v *= .64;
+        if (kind === 'Window') v = 115+y*.48+Math.cos(x*.53)*14+(x%128<42 ? 54 : 0);
+        if (kind === 'Asphalt') v += 8*Math.sin(x*.049)*Math.cos(y*.074)+5*Math.cos((y+x)*.16);
+        pixels.data.set([v,v,v,255], (y*n+x)*4);
+      }
+    }
+    ctx.putImageData(pixels,0,0);
+  });
+}
+
+// Project in model space once, before cars are cloned and moved.
+function project(mesh, scale) {
+  const geometry = mesh.geometry;
+  const { position, normal } = geometry.attributes;
+  const uv = new THREE.BufferAttribute(new Float32Array(position.count*2),2);
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i=0; i<position.count; i++) {
+    p.fromBufferAttribute(position,i).applyMatrix4(mesh.matrixWorld);
+    n.fromBufferAttribute(normal,i).transformDirection(mesh.matrixWorld);
+    if (Math.abs(n.y) > .7) uv.setXY(i,p.z/scale,p.x/scale);
+    else uv.setXY(i,(Math.abs(n.x) > .7 ? p.z : p.x)/scale,p.y/scale);
+  }
+  geometry.setAttribute('uv',uv);
+}
+
+function fallbackSky(scene) {
+  const sky = texture(512, (ctx,n,rand) => {
+    const blue = ctx.createLinearGradient(0,0,0,n);
+    blue.addColorStop(0,'#478fd3');
+    blue.addColorStop(.46,'#86c4f4');
+    blue.addColorStop(.51,'#fff4dc');
+    blue.addColorStop(1,'#fdf7e8');
+    ctx.fillStyle = blue;
+    ctx.fillRect(0,0,n,n);
+    for(let i=0; i<115; i++) {
+      const x = rand()*n, y = 196+rand()*51;
+      const cloud = ctx.createRadialGradient(x,y,0,x,y,16);
+      cloud.addColorStop(0,'#ffffff69');
+      cloud.addColorStop(1,'#ffffff00');
+      ctx.fillStyle = cloud;
+      ctx.fillRect(x-16,y-16,32,32);
+    }
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(315,48,32),
+    new THREE.MeshBasicMaterial({map:sky, side:THREE.BackSide, fog:false, toneMapped:false}));
+  scene.add(dome);
+}
+
+export function springScene(scene, renderer, street, car, materials, sky) {
+  if (sky) {
+    scene.background = sky;
+    scene.backgroundIntensity = .68;
+    scene.environment = sky;
+    scene.environmentIntensity = .38;
+  } else {
+    fallbackSky(scene);
+  }
+  scene.fog = new THREE.FogExp2('#d2e2f0',.007);
+  scene.add(new THREE.HemisphereLight('#dfedff','#f2d9c8',sky ? 1.12 : 1.94));
+  const sun = new THREE.DirectionalLight('#ffe6c4',3.82);
+  sun.position.set(-8,19,-12);
+  sun.target.position.set(-3,0,7);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048,2048);
+  Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20,near:.5,far:65});
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias = .014;
+  sun.shadow.bias = -.00014;
+  sun.shadow.radius = 2.6;
+  scene.add(sun,sun.target);
+  // Only stationary scenery casts into the cached map.
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+
+  addCanopyShade(scene);
+  fallenPetals(scene);
+  scene.updateMatrixWorld(true);
+  const maps = new Map();
+  const finished = new Set();
+  const scales = { Asphalt:3.6, Stucco:1.2, Masonry:1.6, Tile:2.4, Window:1.88, Hedge:1, Leather:.24, Headliner:.42, Warm:.68, Grass:2.3 };
+  for (const root of [street,car]) root.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    const m = mesh.material;
+    const kind = m.name === 'Molded graphite' ? 'Leather' : m.name.split(' ')[0];
+    if (kind === 'Sakura' || kind === 'Leaves') {
+      // Shade the lower sprays and vary clusters without adding draw calls.
+      const vertices = mesh.geometry.attributes.position;
+      const colors = new THREE.BufferAttribute(new Float32Array(vertices.count*3),3);
+      const point = new THREE.Vector3();
+      const random = generator(52);
+      let tint;
+      for (let i=0; i<vertices.count; i++) {
+        if (i%4 === 0) tint = .65+random()*.54;
+        point.fromBufferAttribute(vertices,i).applyMatrix4(mesh.matrixWorld);
+        const light = tint * THREE.MathUtils.clamp(.25+point.y*.54,.38,1);
+        colors.setXYZ(i,light,light,light);
+      }
+      mesh.geometry.setAttribute('color',colors);
+      mesh.material = new THREE.MeshBasicMaterial({
+        vertexColors:true, map:sprays(kind === 'Sakura'), alphaTest:.24, side:THREE.DoubleSide, toneMapped:false,
+      });
+      mesh.castShadow = true;
+      return;
+    }
+    mesh.castShadow = root === street && kind !== 'Asphalt';
+    mesh.receiveShadow = !m.transparent;
+    if (kind === 'Automotive') m.opacity *= .49;
+    if (kind === 'Leather') {
+      m.color.set('#35373a');
+      m.roughness = .7;
+    }
+    if (kind === 'Asphalt') m.color.set('#837e79');
+    if (kind === 'Window') m.color.set('#9fb6bf');
+    if (materials[kind]) {
+      const {width, normal, tint} = surfaces[kind];
+      Object.assign(m, materials[kind]);
+      m.normalScale.setScalar(normal);
+      if (tint) m.color.set(tint).multiplyScalar(surfaces[kind].gain ?? 1);
+      else if (!finished.has(m)) m.color.multiplyScalar(surfaces[kind].gain);
+      finished.add(m);
+      m.roughness = 1;
+      project(mesh,width);
+    } else if (scales[kind]) {
+      if (!maps.has(kind)) maps.set(kind,finish(kind));
+      m.map = maps.get(kind);
+      if (['Asphalt','Leather','Headliner','Stucco','Warm','Masonry'].includes(kind)) {
+        m.bumpMap = m.map;
+        m.bumpScale = kind === 'Asphalt' ? .004 : .00038;
+      }
+      project(mesh,scales[kind]);
+    }
+  });
+}
+
+// One printed strip across the flat dash, without separate louvers or housings.
+export function fasciaVents(car) {
+  const canvas = Object.assign(document.createElement('canvas'), {width:2048, height:48});
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#111419';
+  ctx.fillRect(0,0,2048,48);
+  ctx.fillStyle = '#44484c';
+  for (const y of [12,24,36]) ctx.fillRect(0,y,2048,2);
+  ctx.fillStyle = '#272a2d';
+  for (let x=16; x<2048; x+=32) ctx.fillRect(x,3,2,42);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const strip = new THREE.Mesh(new THREE.PlaneGeometry(1.344,.032),
+    new THREE.MeshBasicMaterial({map,toneMapped:false}));
+  strip.position.copy(car.getObjectByName('VentMount')?.position ?? new THREE.Vector3(0,.976,-.4025));
+  car.add(strip);
+}
+
+// The screen sits on the top edge of the dash, inside the driver's wheel opening.
+export function instrumentPanel(car) {
+  const canvas = Object.assign(document.createElement('canvas'), {width:576,height:144});
+  const ctx = canvas.getContext('2d');
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(.316,.079),
+    new THREE.MeshBasicMaterial({map,toneMapped:false}));
+  panel.position.copy(car.getObjectByName('PanelMount')?.position ?? new THREE.Vector3(.327,1.089,-.4975));
+  car.add(panel);
+
+  function arrow(x, direction, lit) {
+    ctx.fillStyle = lit ? '#4dff92' : '#34424a';
+    ctx.beginPath();
+    ctx.moveTo(x + direction*37,72);
+    for (const [dx,y] of [[3,42],[3,60],[-35,60],[-35,84],[3,84],[3,102]]) {
+      ctx.lineTo(x + direction*dx,y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  let previousSpeed, previousLight;
+  return (speed, signal, blinkOn) => {
+    const reading = Math.round(Math.abs(speed)*3.6);
+    const light = blinkOn ? signal : null;
+    if (reading === previousSpeed && light === previousLight) return;
+    previousSpeed = reading;
+    previousLight = light;
+    ctx.fillStyle = '#070a0e';
+    ctx.fillRect(0,0,576,144);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 101px sans-serif';
+    ctx.fillStyle = '#f5fbff';
+    ctx.fillText(String(reading),288,90);
+    ctx.font = 'bold 30px sans-serif';
+    ctx.fillStyle = '#c1cbd1';
+    ctx.fillText('km/h',288,129);
+    arrow(90,-1,light === 'left');
+    arrow(486,1,light === 'right');
+    map.needsUpdate = true;
+  };
+}
+
+// Capture the street once, before any vehicles or reflective materials are added.
+export function captureStreet(scene, renderer, car, x, z) {
+  if (!renderer.extensions.has('EXT_color_buffer_float')) return;
+  const target = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+  const probe = new THREE.CubeCamera(.15, 170, target);
+  probe.position.set(x, 1.4, z);
+  car.visible = false;
+  probe.update(renderer, scene);
+  car.visible = true;
+  const filter = new THREE.PMREMGenerator(renderer);
+  const reflection = filter.fromCubemap(target.texture);
+  filter.dispose();
+  target.dispose();
+  car.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    const m = mesh.material;
+    if (m.name === 'Warm ivory roof paint') return;
+    if (!/paint|glazing|alloy|nickel|Molded graphite|Switch trim/i.test(m.name)) return;
+    m.envMap = reflection.texture;
+    m.envMapIntensity = m.name === 'Molded graphite' ? .26 : .85;
+    if (m.name.includes('paint')) {
+      m.metalness = .43;
+      m.roughness = .19;
+    }
+  });
+}
+
+export function positionRearCamera(camera, { x, z, heading }) {
+  camera.position.set(x+1.55*Math.sin(heading), 1.32, z+1.55*Math.cos(heading));
+  camera.rotation.set(-.07, heading+Math.PI, 0, 'YXZ');
+}
+
+export function rearView(scene, renderer, car) {
+  const target = new THREE.WebGLRenderTarget(256, 52);
+  const camera = new THREE.PerspectiveCamera(18, 256/52, .08, 140);
+  const geometry = new THREE.PlaneGeometry(.229,.042);
+  const uv = geometry.attributes.uv;
+  for (let i=0; i<uv.count; i++) uv.setX(i,1-uv.getX(i));
+  const mirror = new THREE.Mesh(geometry,
+    new THREE.MeshBasicMaterial({ map:target.texture, color:0xd3dbd9 }));
+  mirror.position.copy(car.getObjectByName('MirrorMount')?.position ?? new THREE.Vector3(0,1.514,-.618));
+  car.add(mirror);
+  let frame = 0;
+  return state => {
+    // At the 30 FPS cap, refresh the small mirror at 10 Hz.
+    if (frame++ % 3 !== 0) return;
+    positionRearCamera(camera,state);
+    car.visible = false;
+    renderer.setRenderTarget(target);
+    renderer.render(scene,camera);
+    renderer.setRenderTarget(null);
+    car.visible = true;
+  };
+}
