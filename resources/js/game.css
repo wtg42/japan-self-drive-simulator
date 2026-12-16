@@ -24,19 +24,18 @@ h1{font-size:clamp(29px,4.2vw,54px);letter-spacing:-.045em;line-height:1.15;marg
 .game-panel,.lesson{border:1px solid var(--border);border-radius:15px;overflow:hidden;background:#fffdf8}
 .viewport{isolation:isolate;position:relative;width:100%;aspect-ratio:1.73;max-height:calc(100dvh - 315px);background:#a7bec4;overflow:hidden;min-height:300px}
 #scene,#scene canvas,.overlay{position:absolute;inset:0;width:100%;height:100%;display:block}
-.view-top{position:absolute;z-index:3;inset:14px 14px auto;display:flex;align-items:flex-start;justify-content:space-between;gap:7px;pointer-events:none}
-.steering-meter{width:min(290px,55%);padding:6px 12px 9px;border:1px solid #ffffff30;border-radius:8px;background:#18201eef;color:#fffdf5;font-size:12px;font-variant-numeric:tabular-nums}
-.steering-readout{display:flex;justify-content:space-between;align-items:baseline;line-height:16px;white-space:nowrap}
-#steering-input{color:#ffae77;font-weight:650}
-.steering-track{position:relative;margin-top:6px;height:5px;border-radius:3px;background:#58635f}
-.steering-track i{position:absolute;left:50%;width:50%;height:100%;background:#ff914d;transform-origin:left;transform:scaleX(var(--turn-input,0))}
-.steering-track::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to right,transparent 0 calc(12.5% - 1px),#141b1977 calc(12.5% - 1px) 12.5%)}
-.steering-track::before,.steering-track b{content:"";position:absolute;left:50%;top:-2px;width:1px;height:9px;background:#ffffffaa;z-index:1}
-.steering-track b{left:var(--wheel-position,50%);transform:translateX(-50%);width:3px;height:11px;top:-3px;border-radius:2px;background:#fff;box-shadow:0 0 2px #111}
-@media(max-width:440px){.view-top .scene-chip{display:none}.steering-meter{margin-left:auto;width:min(230px,100%);font-size:11px}}
-.scene-chip{background:#202925e8;color:#fffcf4;border:1px solid #ffffff30;border-radius:7px;padding:7px 10px;font-size:11px;font-weight:680}
-.scene-chip{display:flex;align-items:center;gap:7px;letter-spacing:.08em}
+.steering-meter{position:absolute;z-index:3;inset:0 0 auto;pointer-events:none;background:linear-gradient(#14201ef5,#192220db);color:#fffdf5;font-size:13px;font-variant-numeric:tabular-nums;container-type:inline-size}
+.steering-readout{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:7px 14px 9px;line-height:18px;white-space:nowrap}
+.scene-chip{display:flex;align-items:center;gap:7px;font-size:11px;letter-spacing:.06em;font-weight:600;color:#e2e7dd}
 .scene-chip span{background:#f18b70;width:6px;height:6px}
+#wheel-angle{font-size:15px;font-weight:750}
+#steering-input{justify-self:end;color:#ffb47f;font-weight:650}
+.steering-track{position:relative;height:7px;background:#556460;box-shadow:0 1px 3px #0004}
+.steering-track i{position:absolute;left:50%;width:50%;height:100%;background:#ff914d;transform-origin:left;transform:scaleX(var(--turn-input,0))}
+.steering-track::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to right,transparent 0 calc(12.5% - 1px),#17201ecc calc(12.5% - 1px) 12.5%),repeating-linear-gradient(to right,transparent 0 calc(2.5% - 1px),#ffffff55 calc(2.5% - 1px) 2.5%) bottom/100% 3px no-repeat}
+.steering-track::before,.steering-track b{content:"";position:absolute;left:50%;bottom:0;width:1px;height:11px;background:#ffffffb0;z-index:1}
+.steering-track b{left:clamp(2px,var(--wheel-position,50%),calc(100% - 2px));transform:translateX(-50%);width:4px;height:14px;border-radius:2px 2px 0 0;background:#fff;box-shadow:0 0 3px #111}
+@container (max-width:440px){.scene-chip{display:none}.steering-readout{grid-template-columns:auto 1fr;padding:5px 10px 8px;font-size:12px}#wheel-angle{font-size:13px}}
 .speed{position:absolute;z-index:2;bottom:15px;left:15px;background:#202925e8;color:#fffcf4;border:1px solid #ffffff32;border-radius:10px;padding:8px 13px;display:flex;align-items:baseline;gap:6px;line-height:1}
 .speed span{font-size:31px;font-weight:830;font-variant-numeric:tabular-nums}
 .speed small{font-size:10px;color:#e2ded1}
@@ -93,8 +92,27 @@ dialog dd{margin:0}
 .objectives .failed .step { background: #f6dcd6; color: #962f22; }
 .overlay-card > #overlay-description { max-width: 28em; line-height: 1.6; }
 
-.viewport:has(.overlay[hidden]) { cursor: grab; user-select: none; }
-.viewport.dragging:has(.overlay[hidden]) { cursor: grabbing; }
+.viewport:has(.overlay[hidden]) { cursor: ew-resize; user-select: none; }
+/* The track midpoint, rather than the readout, sits on the projected hub. */
+.viewport.hub-meter .steering-meter {
+  inset: clamp(8px, var(--hub-y, 87%), calc(100% - 36px)) auto auto var(--hub-x, 50%);
+  width: var(--meter-width);
+  display: flex;
+  flex-direction: column-reverse;
+  transform: translate(-50%, -3.5px);
+  border-radius: 2px 2px 8px 8px;
+  box-shadow: 0 2px 8px #0005;
+}
+.hub-meter .scene-chip { display: none; }
+.hub-meter .steering-readout { display: flex; justify-content: space-between; padding: 3px 10px 4px; }
+@container (max-width: 245px) {
+  .hub-meter .steering-readout { padding-inline: 5px; font-size: 10px; }
+  .hub-meter #wheel-angle { font-size: 11px; }
+}
+@media (max-width: 650px) {
+  .hub-meter .speed { top: 8px; bottom: auto; left: 8px; padding: 5px 8px; }
+  .hub-meter .speed span { font-size: 22px; }
+}
 
 @media (min-width: 781px) and (max-height: 820px) {
   .top { height: 56px; }

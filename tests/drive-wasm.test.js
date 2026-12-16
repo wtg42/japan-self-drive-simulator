@@ -8,7 +8,7 @@ test('the active WebAssembly engine reproduces the 180°/s turn and braking traj
     for (let i = 0; i < frames; i++) drive.stepDrive(car, input, 1/60);
   }
   for (const [key, expected] of Object.entries({
-    x:-8.657770612248473, z:7.89242168078263, speed:.65875, heading:-1.462984229700423, steering:81,
+    x:-8.657779965906927, z:7.892330765048088, speed:.65875, heading:-1.4623309533729676, steering:90.92115454476799,
   })) assert.ok(Math.abs(car[key] - expected) < 1e-9, key);
   assert.ok(Math.abs(car.traffic[0].z - 12.33333333333359) < 1e-9);
   assert.ok(drive.simulation instanceof WebAssembly.Instance);

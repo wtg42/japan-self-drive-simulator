@@ -7,11 +7,11 @@ const L: f64 = 1.8;
 const LOCK: f64 = 540.;
 const KEYBOARD_RATE: f64 = 180.;
 const KEYBOARD_COUNTER_RATE: f64 = KEYBOARD_RATE * 2.;
-const CENTERING_RATE: f64 = 150.;
-const MOUSE_RATE: f64 = 243.;
+const MAX_CENTERING_RATE: f64 = 180.;
+const MOUSE_RATE: f64 = 364.5;
 
 const _: () = assert!(size_of::<Vehicle>() == 14 * size_of::<f64>());
-const _: () = assert!(size_of::<Player>() == 10 * size_of::<f64>());
+const _: () = assert!(size_of::<Player>() == 11 * size_of::<f64>());
 
 fn approach(value: f64, goal: f64, amount: f64) -> f64 {
     value + (goal - value).clamp(-amount, amount)
@@ -76,6 +76,7 @@ struct Player {
     forward_z: f64,
     obstacle: f64,
     curb: f64,
+    rebound: f64,
 }
 
 #[derive(Default)]
@@ -84,6 +85,7 @@ struct Frame {
     cars: Vec<Vehicle>,
     player: Player,
     driver: [f64; 3],
+    mouse: [f64; 2],
 }
 thread_local! { static FRAME: RefCell<Frame> = RefCell::default(); }
 
@@ -94,7 +96,7 @@ extern "C" fn constants() -> *const f64 {
         W,
         LOCK,
         KEYBOARD_RATE,
-        CENTERING_RATE,
+        MAX_CENTERING_RATE,
         KEYBOARD_COUNTER_RATE,
     ];
     VALUES.as_ptr()
@@ -148,23 +150,48 @@ extern "C" fn prepare(count: usize) -> *mut Vehicle {
     })
 }
 
+// Shared by the physics step and the steering meter. Speed is in m/s.
 #[unsafe(no_mangle)]
-extern "C" fn mouse_rate(turn: f64, counter: bool) -> f64 {
-    let fraction = turn.abs().min(1.);
-    let base = if fraction <= 0.25 {
-        81.
-    } else if fraction <= 0.75 {
-        81. + (fraction - 0.25) * (135. - 81.) / 0.5
-    } else {
-        135. + (fraction - 0.75) * (MOUSE_RATE - 135.) / 0.25
-    };
-    if counter { base * 2. } else { base }
+extern "C" fn centering_rate(speed: f64, angle: f64) -> f64 {
+    let v = speed.abs().min(5.);
+    let gap = angle.abs().min(LOCK);
+    // Normalize at 18 km/h and full lock. A square-root tail reaches zero in finite time.
+    let speed_factor = 1.2 * v / (v + 1.);
+    let angle_factor = (1.1 * gap / (gap + LOCK * 0.1)).sqrt();
+    MAX_CENTERING_RATE * speed_factor * angle_factor
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn mouse(turn: f64, angle: f64, dt: f64, counter: bool) -> f64 {
+extern "C" fn mouse(turn: f64, mut angle: f64, dt: f64, mut rate: f64) -> *const f64 {
     let target = turn.clamp(-1., 1.) * LOCK;
-    approach(angle, target, mouse_rate(turn, counter) * dt) / LOCK
+    // Short integration steps keep the ramp and braking consistent at 30, 60 and 144 Hz.
+    let steps = (dt * 720.).ceil().clamp(1., 720.) as u32;
+    let h = dt.max(0.) / f64::from(steps);
+    for _ in 0..steps {
+        let error = target - angle;
+        let direction = error.signum();
+        let gap = error.abs();
+        let fraction = (gap / LOCK).min(1.);
+        // v² = 2ad gives a constant braking rate as the remaining distance shrinks.
+        let limit = MOUSE_RATE * fraction.sqrt();
+        let accel = 300. + 1500. * fraction;
+        // Discard motion away from the target when the driver reverses direction.
+        let initial = (direction * rate).clamp(0., limit);
+        let ramp = h.min((limit - initial) / accel);
+        let speed = (initial + accel * ramp).min(limit);
+        let travel = (initial + speed) * ramp * 0.5 + limit * (h - ramp);
+        if gap <= travel + 1e-9 {
+            angle = target;
+            rate = 0.;
+            break;
+        }
+        angle += direction * travel;
+        rate = direction * speed;
+    }
+    FRAME.with_borrow_mut(|frame| {
+        frame.mouse = [angle / LOCK, rate];
+        frame.mouse.as_ptr()
+    })
 }
 
 impl Pose {
@@ -356,6 +383,7 @@ impl Player {
         self.speed = 0.;
         self.throttle = 0.;
         self.obstacle = index as f64;
+        self.rebound = 0.;
     }
 
     fn drive(
@@ -373,7 +401,9 @@ impl Player {
         if pedals != 1 {
             self.throttle = 0.;
         }
+        let bouncing = self.rebound != 0.;
         self.speed = match pedals {
+            _ if bouncing => 0.,
             3 => approach(self.speed, 0., 13. * dt),
             2 if self.speed > 0. => approach(self.speed, 0., 9. * dt),
             2 => approach(self.speed, -2., 2. * dt),
@@ -394,7 +424,11 @@ impl Player {
             };
             approach(self.steering, turn * LOCK, rate * dt)
         } else if self.speed != 0. {
-            approach(self.steering, 0., CENTERING_RATE * dt)
+            approach(
+                self.steering,
+                0.,
+                centering_rate(self.speed, self.steering) * dt,
+            )
         } else {
             self.steering
         };
@@ -402,9 +436,17 @@ impl Player {
         let heading = self.pose.heading + self.speed * dt * tyre.tan() / 2.16;
         self.forward_x = -heading.sin();
         self.forward_z = -heading.cos();
+        // Integrate the short recoil separately from powered driving and lesson progress.
+        let travel = if bouncing {
+            let initial = self.rebound;
+            self.rebound = approach(initial, 0., 9. * dt);
+            (initial + self.rebound) * 0.5 * dt.min(initial.abs() / 9.)
+        } else {
+            self.speed * dt
+        };
         let next = Pose {
-            x: self.pose.x + self.forward_x * self.speed * dt,
-            z: self.pose.z + self.forward_z * self.speed * dt,
+            x: self.pose.x + self.forward_x * travel,
+            z: self.pose.z + self.forward_z * travel,
             heading,
         };
         if let Some(i) = cars.iter().position(|v| next.intersects(v.pose, 0.)) {
@@ -414,9 +456,18 @@ impl Player {
             self.impact(i);
         } else if road.contains(next.x, next.z) {
             self.pose = next;
+        } else if bouncing {
+            // A second edge at a corner must not start another bounce.
+            self.rebound = 0.;
+        } else if self.speed != 0. && road.contains(self.pose.x, self.pose.z) {
+            self.pose = self.pose.before_contact(next, |p| !road.contains(p.x, p.z));
+            self.curb = self.speed;
+            let distance = (0.025 + self.speed.abs() * 0.025).min(0.16);
+            self.rebound = -self.speed.signum() * (2. * 9. * distance).sqrt();
+            self.speed = 0.;
+            self.throttle = 0.;
         } else {
             self.speed = 0.;
-            self.curb = 1.;
         }
         if mouse.is_finite() || turn != 0. || self.speed != 0. {
             self.steering = wheel;
@@ -440,6 +491,7 @@ extern "C" fn step(
     key_counter: bool,
     mouse: f64,
     dt: f64,
+    rebound: f64,
 ) -> *const Player {
     FRAME.with_borrow_mut(|f| {
         f.player = Player {
@@ -448,6 +500,7 @@ extern "C" fn step(
             steering,
             throttle,
             obstacle: -1.,
+            rebound,
             ..Player::default()
         };
         f.traffic(parked, stage, dt);

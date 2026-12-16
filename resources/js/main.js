@@ -1,5 +1,8 @@
 import './game.css';
-import { simulation, createDrive, lessonScore, mouseDragTurn, updateDragTarget, steeringMeter, stepDrive } from './driving.js';
+import {
+  simulation, createDrive, lessonScore, mouseDragTurn, startMouseDrag, moveMouseDrag, meterWidth,
+  steeringMeter, stepDrive,
+} from './driving.js';
 import { createScene } from './scene.js';
 
 const find = (id) => document.getElementById(id);
@@ -27,8 +30,11 @@ const keys = new Set();
 const pointers = new Map();
 const viewport = find('viewport');
 let drag = null;
+let lastTarget = 0;
 let car = simulation ? createDrive() : null;
 let render;
+let hub = {x:.5, y:.87};
+meter.style.setProperty('--meter-width', `${meterWidth * 100}%`);
 let mode = 'ready';
 const renderInterval = 1000 / 30;
 let nextRenderTime = 0;
@@ -45,6 +51,7 @@ function clearControls() {
   stalkPresses.clear();
   pointers.clear();
   releaseWheel();
+  viewport.classList.remove('hub-meter');
 }
 
 function mergePending() {
@@ -113,6 +120,7 @@ function begin() {
   if (mode === 'complete' || mode === 'crashed') reset(true);
   mode = 'driving';
   overlay.hidden = true;
+  viewport.classList.add('hub-meter');
   start.blur();
   if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
 }
@@ -165,26 +173,29 @@ function releaseWheel() {
   if (!drag) return;
   const { id } = drag;
   drag = null;
-  viewport.classList.remove('dragging');
   if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
 }
+
+new ResizeObserver(() => {
+  if (!drag) return;
+  moveMouseDrag(drag, drag.clientX, viewport.getBoundingClientRect(), hub);
+}).observe(viewport);
 
 viewport.addEventListener('pointerdown', (event) => {
   if (mode !== 'driving' || event.pointerType !== 'mouse' || event.button !== 0) return;
   event.preventDefault();
   viewport.setPointerCapture(event.pointerId);
-  viewport.classList.add('dragging');
-  drag = { id: event.pointerId, start: event.clientX, range: viewport.clientWidth / 3, turn: 0 };
+  drag = startMouseDrag(event.clientX, viewport.getBoundingClientRect(), hub);
+  drag.id = event.pointerId;
+  viewport.classList.add('hub-meter');
 });
 
 viewport.addEventListener('pointermove', (event) => {
+  if (mode === 'driving' && event.pointerType === 'mouse') viewport.classList.add('hub-meter');
   if (event.pointerId !== drag?.id) return;
   if (!(event.buttons & 1)) return releaseWheel();
-  // A pullback can occur entirely between two rendered frames.
-  const samples = event.getCoalescedEvents?.();
-  for (const sample of samples?.length ? samples : [event]) {
-    updateDragTarget(drag, (drag.start - sample.clientX) / drag.range);
-  }
+  const rect = viewport.getBoundingClientRect();
+  moveMouseDrag(drag, event.clientX, rect, hub);
 });
 
 for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -217,6 +228,7 @@ function frame(time) {
     for (const key of keys) input[controls[key]] = true;
     for (const action of pointers.values()) input[action] = true;
     steeringKeys = Number(Boolean(input.left)) - Number(Boolean(input.right));
+    if (steeringKeys && !drag) viewport.classList.remove('hub-meter');
     glance = Number(Boolean(input.lookLeft)) - Number(Boolean(input.lookRight));
     const stage = car.stage;
     const pending = mergePending();
@@ -265,11 +277,23 @@ function frame(time) {
   }
   if (steeringInput.textContent !== bar.label) {
     steeringInput.textContent = bar.label;
+  }
+  if (lastTarget !== bar.input) {
+    lastTarget = bar.input;
     meter.style.setProperty('--turn-input', -bar.input);
   }
   // Keep input and physics responsive while limiting WebGL work to 30 FPS.
   if (time + 0.5 >= nextRenderTime) {
-    render(car, glance);
+    const projected = render(car, glance);
+    if (projected) {
+      const x = Math.round(projected.x * 10000) / 10000;
+      const y = Math.round(projected.y * 10000) / 10000;
+      if (x !== hub.x || y !== hub.y) {
+        hub = {x,y};
+        meter.style.setProperty('--hub-x', `${x * 100}%`);
+        meter.style.setProperty('--hub-y', `${y * 100}%`);
+      }
+    }
     nextRenderTime += renderInterval;
     if (nextRenderTime <= time) nextRenderTime = time + renderInterval;
   }

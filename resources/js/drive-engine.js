@@ -38,30 +38,28 @@ function memory() {
   return view;
 }
 
-// Keep raw offsets so even a small retreat beyond full lock cancels the boost.
-export function updateDragTarget(drag, turn) {
-  const side = Math.sign(turn);
-  if (side && drag.lastSide && side !== drag.lastSide) {
-    drag.counter = true;
-  } else if (Math.abs(turn) < Math.abs(drag.previousTurn ?? 0)) {
-    drag.counter = false;
-  }
-  if (side) drag.lastSide = side;
-  drag.previousTurn = drag.turn = turn;
+// Fraction of the viewport shared by the visible track and the control range.
+export const meterWidth = .62;
+
+export function startMouseDrag(x, rect, hub) {
+  const drag = {rate:0};
+  moveMouseDrag(drag, x, rect, hub);
+  return drag;
+}
+
+export function moveMouseDrag(drag, x, rect, hub) {
+  if (!rect.width) return;
+  const center = rect.left + rect.width * hub.x;
+  const offset = (center - x) / (rect.width * meterWidth / 2);
+  drag.clientX = x;
+  drag.turn = Math.max(-1, Math.min(1, offset));
 }
 
 export function mouseDragTurn(drag, steering, dt) {
-  if (drag.previousTurn !== drag.turn) updateDragTarget(drag, drag.turn);
-  const next = engine.mouse(drag.turn, steering, dt, Boolean(drag.counter));
-  if (Math.abs(next - Math.max(-1, Math.min(1, drag.turn))) < 1e-9) {
-    drag.counter = false;
-    if (!drag.turn) drag.lastSide = 0;
-  }
-  return next;
-}
-
-export function mouseRate(turn, counter = false) {
-  return engine.mouse_rate(turn, counter);
+  const offset = engine.mouse(drag.turn, steering, dt, drag.rate ?? 0) / 8;
+  const data = memory();
+  drag.rate = data[offset + 1];
+  return data[offset];
 }
 
 export function trafficDriver(cruise, random = Math.random) {
@@ -95,9 +93,12 @@ export function simulate(car, parked, input, dt) {
   }
 
   const pedal = input.handbrake ? 3 : input.brake ? 2 : input.accelerate ? 1 : 0;
+  // Holding the same pedal against an edge should cause only one impact.
+  if (car.blockedPedal !== pedal) car.blockedPedal = 0;
+  const activePedal = car.blockedPedal || car.rebound ? 0 : pedal;
   const turn = Number(Boolean(input.left)) - Number(Boolean(input.right));
   const result = engine.step(parked.length, car.x, car.z, car.heading, car.speed,
-    car.steering, car.throttleTime, car.stage, pedal, turn, car.keyCounter, input.mouseTurn ?? NaN, dt) / 8;
+    car.steering, car.throttleTime, car.stage, activePedal, turn, car.keyCounter, input.mouseTurn ?? NaN, dt, car.rebound) / 8;
 
   for (let i = 0, p = base; i < count; i++, p += vehicleSize) {
     const moving = i >= parked.length;
@@ -128,6 +129,15 @@ export function simulate(car, parked, input, dt) {
       car.collisions++;
     }
   }
-  if (data[result+9]) car.event = '接近路緣，請倒車或調整方向。';
+  car.rebound = data[result+10];
+  const impactSpeed = data[result+9];
+  if (impactSpeed) {
+    car.curbImpact = {speed:impactSpeed, age:0};
+    car.blockedPedal = impactSpeed > 0 ? 1 : 2;
+    car.event = '碰到路緣，請鬆開踏板並調整方向。';
+  } else if (car.curbImpact) {
+    car.curbImpact.age += dt;
+    if (car.curbImpact.age >= .36 || car.crashed) car.curbImpact = null;
+  }
   return {forwardX:data[result+6], forwardZ:data[result+7]};
 }

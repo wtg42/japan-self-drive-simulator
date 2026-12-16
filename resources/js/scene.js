@@ -186,23 +186,47 @@ export async function createScene(container) {
   const updateCabin = setupCabin(car);
   const wheel = car.getObjectByName('SteeringWheel');
   const seat = car.getObjectByName('DriverEye')?.position ?? new THREE.Vector3(0.327, 1.35, 0.31);
-  const vertical = new THREE.Vector3(0, 1, 0);
-  return function render(state, glance = 0) {
+  function render(state, glance = 0) {
     updateCabin(state);
     wheel.rotation.y = THREE.MathUtils.degToRad(state.steering);
-    car.position.set(state.x, 0.018, state.z);
-    car.rotation.y = state.heading;
+    positionCockpit(car, camera, seat, state, glance);
     for (const [index, vehicle] of state.traffic.entries()) {
       traffic[index].position.set(vehicle.x, 0.018, vehicle.z);
       traffic[index].rotation.y = vehicle.heading;
       for (const lamp of brakeLights[index]) lamp.emissiveIntensity = vehicle.braking ? 2.2 : 0;
     }
-    // Lean forward slightly when checking traffic past the right pillar.
-    camera.position.copy(seat);
-    if (glance < 0) camera.position.z -= 0.17;
-    camera.position.applyAxisAngle(vertical, state.heading).add(car.position);
-    camera.rotation.set(-0.10, state.heading + glance * 1.22, 0, 'YXZ');
     updateMirror(state);
     renderer.render(scene, camera);
-  };
+    // Keep the last forward-facing reference while the driver looks sideways.
+    return glance ? null : wheelCenter(camera, wheel);
+  }
+  return render;
+}
+
+export function wheelCenter(camera, wheel) {
+  const p = wheel.getWorldPosition(new THREE.Vector3()).project(camera);
+  return { x: (1 + p.x) / 2, y: (1 - p.y) / 2 };
+}
+
+export function positionCockpit(car, camera, seat, state, glance = 0) {
+  const impact = state.curbImpact;
+  let pitch = 0;
+  let lift = 0;
+  if (impact) {
+    const strength = Math.min(1, .25 + Math.abs(impact.speed) / 8);
+    const wave = strength * Math.exp(-11 * impact.age) * Math.cos(32 * impact.age);
+    pitch = -Math.sign(impact.speed) * .024 * wave;
+    lift = .014 * wave;
+  }
+  car.position.set(state.x, .018 + lift, state.z);
+  car.rotation.set(pitch, state.heading, 0, 'YXZ');
+  // Leave a small relative motion between the driver's head and the dashboard.
+  camera.position.copy(seat);
+  if (glance < 0) camera.position.z -= .17;
+  camera.position.applyQuaternion(car.quaternion).add(car.position);
+  camera.position.y -= lift * .35;
+  camera.quaternion.copy(car.quaternion);
+  camera.rotateX(-pitch * .35);
+  camera.rotateY(glance * 1.22);
+  camera.rotateX(-.10);
 }

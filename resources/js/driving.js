@@ -1,7 +1,7 @@
-import { constants, mouseRate, road, simulate, trafficDriver } from './drive-engine.js';
-export { simulation, mouseDragTurn, updateDragTarget, road } from './drive-engine.js';
+import { constants, simulation, road, simulate, trafficDriver } from './drive-engine.js';
+export { simulation, mouseDragTurn, startMouseDrag, moveMouseDrag, meterWidth, road } from './drive-engine.js';
 
-const [carHalfLength, carHalfWidth, steeringLock, steeringRate, centeringRate, keyCounterRate] = constants;
+const [carHalfLength, carHalfWidth, steeringLock, steeringRate, , keyCounterRate] = constants;
 const laneCenter = road.laneWidth / 2;
 
 export const parkedVehicles = [
@@ -12,6 +12,7 @@ export const parkedVehicles = [
 export function createDrive(random = Math.random) {
   return {
     x: road.startX, z: road.drivewayZ, heading: -Math.PI / 2, speed: 0, steering: 0, crashed: false,
+    curbImpact: null, rebound: 0, blockedPedal: 0,
     lastKeySide: 0, keyCounter: false,
     throttleTime: 0, stage: 0, stopped: 0, lookedLeft: false, lookedRight: false, joining: false,
     turn: null, mergeTraffic: new Set(), farTraffic: new Set(),
@@ -34,15 +35,16 @@ export function steeringMeter(car, drag, keyboardDirection) {
   let label;
   if (drag) {
     const reached = Math.abs(angle - input) < 1e-9;
-    const rate = Math.round(mouseRate(input, drag.counter));
+    const rate = Math.round(Math.abs(drag.rate ?? 0) * 2) / 2;
     const target = Math.round(Math.abs(input) * 100);
     if (!input) label = reached ? '正中保持' : `回中 ${rate}°/s`;
     else {
-      const status = reached ? '保持' : `${drag.counter ? '反打 ' : ''}${rate}°/s`;
+      const status = reached ? '保持' : `${rate}°/s`;
       label = `${direction} ${target}% · ${status}`;
     }
   } else if (!input) {
-    label = !angle ? '無輸入' : !car.speed ? '保持' : `回正 ${centeringRate}°/s`;
+    const rate = Math.round(simulation.exports.centering_rate(car.speed, car.steering));
+    label = !angle ? '無輸入' : !car.speed ? '保持' : `回正 ${rate || '<1'}°/s`;
   } else if (angle === Math.sign(input)) {
     label = `${direction} 已打滿`;
   } else if (car.keyCounter) {
