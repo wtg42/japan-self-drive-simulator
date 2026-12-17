@@ -148,3 +148,24 @@ test('left button locks the initial control until release or cancellation', () =
   }
   assert.equal(presses.length,4);
 });
+
+test('only the driver keeps the detailed dash, stalks and wheel switches',()=>{
+  const model = new Group();
+  for (const name of ['Body','CockpitDetail','WiperStalk','SignalStalk','SteeringWheel']) {
+    const part = new Group();
+    part.name = name;
+    model.add(part);
+  }
+  for (const name of ['Rim','Keys']) {
+    const part = new Group();
+    part.name = name;
+    part.userData.driverOnly = name==='Keys';
+    model.getObjectByName('SteeringWheel').add(part);
+  }
+  const traffic = scene.trafficModel(model);
+  for (const name of ['Body','Rim']) assert.ok(traffic.getObjectByName(name));
+  for (const name of ['CockpitDetail','WiperStalk','SignalStalk','Keys']) {
+    assert.ok(model.getObjectByName(name));
+    assert.equal(traffic.getObjectByName(name),undefined);
+  }
+});

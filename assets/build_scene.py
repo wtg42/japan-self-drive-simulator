@@ -252,12 +252,12 @@ def export(name):
     # Keep each glass pane independent so Three.js can sort translucent surfaces.
     groups = {}
     for obj in list(bpy.context.scene.objects):
-        if obj.type != "MESH" or obj.parent:
+        if obj.type != "MESH" or (obj.parent and obj.parent.name not in {"CockpitDetail","WiperStalk","SignalStalk"}):
             continue
         material = obj.active_material
         if material.surface_render_method != "BLENDED":
-            groups.setdefault(material, []).append(obj)
-    for material, objects in groups.items():
+            groups.setdefault((material,obj.parent), []).append(obj)
+    for (material, parent), objects in groups.items():
         if len(objects) == 1:
             continue
         bpy.ops.object.select_all(action="DESELECT")
@@ -645,8 +645,110 @@ def steering_wheel(steering_z):
     for material,(points,faces) in batches.items():
         obj = closed_mesh("Wheel "+material,points,faces,palette[material],material,smooth=True)
         obj.parent = pivot
+        obj["driverOnly"] = material not in (leather, shell)
     set_finish(satin,roughness=.33,metallic=.62)
     set_finish(shell,roughness=.32,coat=.22)
+
+
+def column_switch(side, steering_z):
+    """Turned switch sections in millimetres, around the original grip axis."""
+    x, h, z = .327, 1.116, steering_z-.073
+    base = (x,1.095,steering_z-.069)
+    graphite, nickel, ink = "Control surrounds", "Switch trim", "Key markings"
+    parts = [trim("Switch arm",[base,(x+side*.151,h-.004,z),(x+side*.202,h,z)],
+                  .011,"#233038","Molded graphite")]
+
+    def lathe(name, profile, material=graphite, shade="#151921"):
+        rings = [[(x+side*d*.001,h+.001*r*cos(i*tau/32),z+.001*r*sin(i*tau/32))
+                  for i in range(32)] for d,r in profile]
+        parts.append(loft(name,rings,shade,material))
+
+    lathe("Switch barrel",[(188,10),(192,15),(198,17),(237,18),(239,17),
+                           (240,15),(267,15),(269,18),(284,18),(289,16),(294,11),(295,2)])
+    lathe("Selector collar",[(240,16),(241,18),(243,19),(263,19),(265,18),(265,16)])
+    lathe("Satin collar",[(265,16),(266,18.4),(268,18.4),(269,16)],nickel,"#adb7b8")
+    # Fine axial ribs around the selector, leaving a smooth pad for the index.
+    points, faces = [], []
+    for i in range(32):
+        a = i*tau/32
+        if abs(a-pi/2)<.42:
+            continue
+        offset = len(points)
+        for d in (244,262):
+            for da,r in [(-.056,18.85),(0,19.65),(.056,18.85)]:
+                points.append((x+side*d*.001,h+r*.001*cos(a+da),z+r*.001*sin(a+da)))
+        for j in (offset,offset+1):
+            faces.append((j,j+1,j+4,j+3) if side<0 else (j+3,j+4,j+1,j))
+    parts.append(mesh("Grip knurl",points,faces,"#151921",graphite))
+
+    def mark(path, depth=17.9):
+        parts.append(trim("Switch icon",[(x+side*u*.001,h+v*.001,z+depth*.001) for u,v in path],
+                          .00083,"#e4e5dd",ink))
+    mark([(247,0),(259,0)],19.3)
+    if side>0:
+        for s in (-1,1):
+            mark([(222+s*2,1),(222+s*12,1)])
+            mark([(222+s*8,5),(222+s*12,1),(222+s*8,-3)])
+    else:
+        mark([(210,4),(215,6),(222,7),(229,6),(234,4),(229,-5),(215,-5),(210,4)])
+        mark([(222,-5),(229,4)])
+    return base, parts
+
+
+def cabin_details(z):
+    """Close-range inserts; the flat vent strip and live display remain separate."""
+    shell, nickel = "Control surrounds", "Steering satin nickel"
+    def insert(name, pos, size, radius=.002, metal=False):
+        return block(name,pos,size,"#bbbcb9" if metal else "#151921",
+                     nickel if metal else shell,radius)
+
+    # A shallow instrument bezel, chamfered lower rail and matched end caps.
+    for side in (-1,1):
+        insert("Display edge",(.327+side*.167,1.089,z-.102),(.004,.089,.014),.0018,True)
+        insert("Vent end cap",(side*.666,.976,z+.001),(.009,.033,.004),.0015,True)
+        for x in (.084,.565):
+            insert("Vent tab",(side*x,.976,z+.0015),(.034,.008,.004),.0015,True)
+    insert("Display chin",(.327,1.042,z-.101),(.329,.003,.013),.0014,True)
+    insert("Vent shadow",(0,.995,z+.0005),(1.334,.004,.002),.0009)
+    insert("Vent lower lip",(0,.957,z+.0005),(1.334,.003,.002),.0008,True)
+    insert("Hazard bezel",(0,.976,z+.002),(.062,.042,.006),.0028)
+    insert("Hazard key",(0,.976,z+.005),(.050,.031,.006),.0028)
+    trim("Warning triangle",[(-.012,.968,z+.008),(.012,.968,z+.008),(0,.987,z+.008)],
+         .00145,"#ec5139","Hazard enamel",True)
+
+    # Recessed windscreen outlets on the sloping portion of the cowl.
+    for side in (-1,1):
+        for row in range(3):
+            d = .204 + .010*row
+            height = 1.020+(d-.163)*.066/(1.266+z-.163)
+            slot = insert("Demister",(side*.311,height,z-d),(.505,.0028,.006),.0013)
+            slot.rotation_euler.x = .255
+    # Two lines of flat saddle stitching on either side of the upholstery join.
+    trim("Pad joint",[(-.657,1.0197,z-.042),(.657,1.0197,z-.042)],.0014,"#151921",shell)
+    points, faces = [], []
+    for row in (-1,1):
+        for i in range(164):
+            x = i*.008-.655
+            k = len(points)
+            points.extend((x+u,1.0205,z-.042+row*.004+v)
+                          for u,v in [(0,0),(.0007,.00065),(.005,.00065),(.0057,0),(.005,-.00065),(.0007,-.00065)])
+            faces.append(tuple(range(k,k+6)))
+    mesh("Dash stitches",points,faces,"#b49d7e","Rim stitching")
+
+    for side in (-1,1):
+        # Sunk circular tweeter set into the horizontal window sill.
+        x = side*.695
+        for radius, height, mat in [(.032,1.1342,nickel),(.030,1.135,shell)]:
+            rings = [[(x+radius*cos(i*tau/48),level,-.658+radius*sin(i*tau/48))
+                      for i in range(48)] for level in (1.133,height)]
+            loft("Tweeter",rings,"#151921" if mat==shell else "#bbbcb9",mat)
+        for i in range(-4,5):
+            length = sqrt(.027**2-(i*.0056)**2)*2
+            detail("Grille",(x+i*.0056,1.1355,-.658),(.001,.001,length),"#41464d","Steering keys")
+        insert("Door inlay",(side*.653,1.062,-.535),(.006,.012,.586),.0025,True)
+        insert("Handle pocket",(side*.650,1.003,-.515),(.011,.076,.215),.005)
+        trim("Door release",[(side*.645,1.016,-.594),(side*.628,1.016,-.562),
+                             (side*.626,1.016,-.450)],.0075,"#bbbcb9",nickel)
 
 
 def car():
@@ -844,15 +946,9 @@ def car():
         ])
         bpy.data.objects[name]["glassSlope"] = slope
     for side, name in ((-1, "WiperStalk"), (1, "SignalStalk")):
-        base = (0.327, 1.095, steering_z-.069)
-        grip = 0.327 + side * 0.244
-        mount(name, base, [
-            trim("Column switch", [base,(0.327+side*0.17,1.116,steering_z-.073),(grip,1.116,steering_z-.073)],
-                 0.012, dark, "Molded graphite"),
-            dark_part("Switch grip", (grip,1.116,steering_z-.073), (0.106,0.038,0.04), 0.014),
-            block("Switch band", (grip+side*0.026,1.116,steering_z-.073), (0.005,0.039,0.041),
-                  "#adb7b8", "Switch trim", 0.002),
-        ])
+        base, parts = column_switch(side, steering_z)
+        mount(name, base, parts)
+    set_finish("Switch trim", roughness=.32, metallic=.62)
     trim("Rear hatch wiper",[(-.08,1.212,1.695),(.1,1.24,1.690),(.45,1.25,1.688)],
          .008,dark,"Molded graphite")
 
@@ -964,6 +1060,9 @@ def car():
     for side in (-1,1):
         block("Rear headrest",(side*.35,1.364,1.02),(.267,.164,.122),"#454946","Woven seat cloth",.042)
     steering_wheel(steering_z)
+    existing = set(bpy.context.scene.objects)
+    cabin_details(dash_z)
+    mount("CockpitDetail", (0,0,0), set(bpy.context.scene.objects)-existing)
     dark_part("Interior rear-view mirror", (0,1.49,mirror_z+.0075), (0.246,0.054,0.019), 0.008)
     block("Rear-view mirror insert", (0,1.49,mirror_z+.019), (0.235,0.044,0.007), "#79888a", "Mirror inserts", 0.004)
     trim("Interior mirror stalk", [(0,1.604,mirror_z-.047),(0,1.506,mirror_z+.004)],

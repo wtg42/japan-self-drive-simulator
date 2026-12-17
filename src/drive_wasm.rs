@@ -1,5 +1,6 @@
 //! Browser simulation. Built separately from the Laravel host by resources/build-wasm.mjs.
 //! The JS caller owns lesson state. Each step operates on one complete scratch frame.
+mod lesson;
 use std::cell::RefCell;
 
 const W: f64 = 0.78;
@@ -8,6 +9,7 @@ const LOCK: f64 = 540.;
 const KEYBOARD_RATE: f64 = 180.;
 const KEYBOARD_COUNTER_RATE: f64 = KEYBOARD_RATE * 2.;
 const MAX_CENTERING_RATE: f64 = 180.;
+const SERVICE_BRAKE: f64 = 4.752;
 const MOUSE_RATE: f64 = 364.5;
 
 const _: () = assert!(size_of::<Vehicle>() == 15 * size_of::<f64>());
@@ -247,6 +249,42 @@ enum Action {
 }
 
 impl Vehicle {
+    // The following driver notices a closing gap late, then brakes for real.
+    // Never clamp travel to the gap: the ordinary collision solver owns contact.
+    fn follow_student(&mut self, player: &Player, dt: f64, expects_pass: bool) -> f64 {
+        let gap = self.pose.z - player.pose.z - 2. * L;
+        let old = self.speed;
+        let lead = player.speed.max(0.);
+        let desired_gap = 1.6 + 0.60 * lead;
+        // Once the driver reacts, finish matching speed without restarting
+        // the reaction timer as the braking-distance threshold shrinks.
+        let closing = if self.wait > 0. {
+            old > lead
+        } else {
+            old > lead + 0.03 && gap < 2. + old * 1.15
+        };
+        let target = if lead == 0. && old == 0. {
+            0.
+        } else if closing {
+            self.wait += dt;
+            // Expecting the student to proceed delays recognition, but a
+            // continuing loss of speed still triggers braking.
+            let reaction = if expects_pass { 1.22 } else { 0.94 };
+            if self.wait < reaction { old } else { lead }
+        } else {
+            self.wait = 0.;
+            (lead + (gap - desired_gap) * 0.55).clamp(0., self.cruise)
+        };
+        self.speed = approach(
+            old,
+            target,
+            dt * if target < old { self.deceleration } else { 1.4 },
+        );
+        self.braking = (self.speed < old || self.speed == 0.) as u8 as f64;
+        self.action = Action::Follow as u8 as f64;
+        (old + self.speed) * 0.5 * dt
+    }
+
     fn motion(
         &mut self,
         player: &Player,
@@ -417,7 +455,7 @@ impl Frame {
 }
 
 impl Frame {
-    fn traffic(&mut self, parked: usize, stage: u32, dt: f64) {
+    fn traffic(&mut self, parked: usize, stage: u32, dt: f64, expects_pass: bool) {
         let player = &mut self.player;
         for vehicle in &mut self.cars {
             if vehicle.contact != 0. && !player.pose.intersects(vehicle.pose, 0.1) {
@@ -427,16 +465,34 @@ impl Frame {
         for i in parked..self.cars.len() {
             let mut car = self.cars[i];
             let direction = -car.pose.heading.cos();
-            let distance = car.motion(
-                player,
-                &self.road,
-                &self.cars[parked..],
-                stage,
-                direction,
-                dt,
-            );
+            let distance = if car.route == 4. {
+                // The leader can accelerate toward a higher target during early amber.
+                let old = car.speed;
+                if player.speed > 0. || old > 0. {
+                    car.speed = approach(old, car.cruise, 1.2 * dt);
+                }
+                car.action = Action::Cruise as u8 as f64;
+                (old + car.speed) * 0.5 * dt
+            } else if car.route == 5. {
+                car.follow_student(player, dt, expects_pass)
+            } else {
+                car.motion(
+                    player,
+                    &self.road,
+                    &self.cars[parked..],
+                    stage,
+                    direction,
+                    dt,
+                )
+            };
             let mut next = car.pose;
             next.z += direction * distance;
+            if car.route == 4. {
+                next.z = next.z.max(self.road.end);
+                if next.z == self.road.end {
+                    car.speed = 0.;
+                }
+            }
             let wrapping = next.z < self.road.end || next.z > self.road.start;
             if next.z < self.road.end {
                 next.z = self.road.start;
@@ -495,18 +551,25 @@ impl Player {
         mouse: f64,
         branch: f64,
         junction: u32,
+        signal_lesson: bool,
         dt: f64,
     ) {
-        let limit = if stage < 2 && junction == 0 { 3.65 } else { 7.35 };
+        let limit = if signal_lesson {
+            40. / 3.6
+        } else if stage < 2 && junction == 0 {
+            3.65
+        } else {
+            7.35
+        };
         if pedals != 1 {
             self.throttle = 0.;
         }
         let bouncing = self.rebound != 0.;
         self.speed = match pedals {
             _ if bouncing => 0.,
+            4 => approach(self.speed, 0., SERVICE_BRAKE * dt),
             3 => approach(self.speed, 0., 13. * dt),
-            2 if self.speed > 0. => approach(self.speed, 0., 9. * dt),
-            2 => approach(self.speed, -2., 2. * dt),
+            2 if self.speed <= 0. => approach(self.speed, -2., 2. * dt),
             1 => {
                 let pressure = ((self.throttle + dt / 2.) / 0.75).min(1.);
                 self.throttle = (self.throttle + dt).min(0.75);
@@ -596,6 +659,8 @@ extern "C" fn step(
     rebound: f64,
     branch: f64,
     phase: u32,
+    expects_pass: bool,
+    signal_lesson: bool,
 ) -> *const Player {
     FRAME.with_borrow_mut(|f| {
         f.player = Player {
@@ -620,7 +685,7 @@ extern "C" fn step(
                 f.junction_traffic(signal, dt);
             }
         } else {
-            f.traffic(parked, stage, dt);
+            f.traffic(parked, stage, dt, expects_pass);
         }
         if f.player.obstacle < 0. {
             f.player.drive(
@@ -633,6 +698,7 @@ extern "C" fn step(
                 mouse,
                 branch,
                 phase,
+                signal_lesson,
                 dt,
             );
         }

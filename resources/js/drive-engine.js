@@ -85,7 +85,7 @@ export function simulate(car, parked, input, dt) {
     if (!moving) continue;
     data[p+14] = v.route ?? 0;
     data[p+3] = v.speed;
-    data[p+4] = driver.cruise;
+    data[p+4] = v.route===4 && car.light?.earlyAmber && car.light.phase==='yellow' ? 48/3.6 : driver.cruise;
     data[p+5] = Number(driver.yields);
     data[p+6] = driver.emergencyGap;
     data[p+7] = driver.deceleration;
@@ -94,7 +94,10 @@ export function simulate(car, parked, input, dt) {
     data[p+11] = data[p+12] = data[p+13] = 0;
   }
 
-  const pedal = input.handbrake ? 3 : input.brake ? 2 : input.accelerate ? 1 : 0;
+  if (!input.reverse) car.reverseBlocked = false;
+  else if (car.speed>0) car.reverseBlocked = true;
+  const pedal = car.handbrake || input.handbrake ? 3 : input.brake ? 4
+    : input.accelerate ? 1 : input.reverse && !car.reverseBlocked ? 2 : 0;
   // Holding the same pedal against an edge should cause only one impact.
   if (car.blockedPedal !== pedal) car.blockedPedal = 0;
   const activePedal = car.blockedPedal || car.rebound ? 0 : pedal;
@@ -109,7 +112,8 @@ export function simulate(car, parked, input, dt) {
     phase = car.light.arrow==='straight' ? 2 : car.light.arrow==='right' ? 3 : 1;
   }
   const result = engine.step(parked.length, car.x, car.z, car.heading, car.speed,
-    car.steering, car.throttleTime, car.stage, activePedal, turn, car.keyCounter, input.mouseTurn ?? NaN, dt, car.rebound, car.light?.branch ?? NaN, phase) / 8;
+    car.steering, car.throttleTime, car.stage, activePedal, turn, car.keyCounter, input.mouseTurn ?? NaN, dt, car.rebound, car.light?.branch ?? NaN, phase,
+    Boolean(car.light?.followerExpectsPass), Boolean(car.light && !car.light.route && !car.junction)) / 8;
 
   for (let i = 0, p = base; i < count; i++, p += vehicleSize) {
     const moving = i >= parked.length;
@@ -127,6 +131,7 @@ export function simulate(car, parked, input, dt) {
     if (data[p+13]) v.driver = trafficDriver(v.driver.cruise);
   }
 
+  const backingUp = car.speed < 0 || activePedal === 2;
   car.x = data[result];
   car.z = data[result+1];
   car.heading = data[result+2];
@@ -137,6 +142,7 @@ export function simulate(car, parked, input, dt) {
   if (hit >= 0) {
     car.crashed = hit >= parked.length;
     const obstacle = car.crashed ? traffic[hit-parked.length] : parked[hit];
+    if (!backingUp && obstacle?.route===5 && obstacle.z>car.z) car.rearImpact=true;
     if (!car.contacts.has(obstacle)) {
       car.contacts.add(obstacle);
       car.collisions++;
@@ -152,7 +158,7 @@ export function simulate(car, parked, input, dt) {
     car.curbImpact.age += dt;
     if (car.curbImpact.age >= .36 || car.crashed) car.curbImpact = null;
   }
-  return {forwardX:data[result+6], forwardZ:data[result+7]};
+  return {forwardX:data[result+6], forwardZ:data[result+7], traffic, parked:parked.length};
 }
 
 export function bindCockpitMouse(view, getHub, pick, press) {

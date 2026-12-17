@@ -15,7 +15,7 @@ function approach(speed, side = 1) {
 test('curb contact rebounds inward once, settles and allows driving away', () => {
   for (const speed of [3,-1.5]) for (const side of [1,-1]) {
     const car = approach(speed,side);
-    const pedal = speed > 0 ? {accelerate:true} : {brake:true};
+    const pedal = speed > 0 ? {accelerate:true} : {reverse:true};
     let bumps = 0;
     for (let frame=0; frame<120; frame++) {
       stepDrive(car,pedal,1/60);
@@ -30,7 +30,7 @@ test('curb contact rebounds inward once, settles and allows driving away', () =>
     assert.equal(car.failed.size,0);
     assert.equal(car.curbImpact,null);
     const stopped = car.x;
-    stepDrive(car,speed > 0 ? {brake:true} : {accelerate:true},1/60);
+    stepDrive(car,speed > 0 ? {reverse:true} : {accelerate:true},1/60);
     assert.ok(side * (car.x-stopped)<0);
   }
 });

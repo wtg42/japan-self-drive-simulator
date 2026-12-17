@@ -24,15 +24,15 @@ const parking = {
 };
 const signal = {
   id:'signal',
-  heading:'紅燈停，綠燈直行',
-  intro:'沿住宅街接近斑馬線，停在白線前。等綠燈亮起，確認前方安全再直行。',
-  title:'紅綠燈・直行', description:'車頭距停止線 2 公尺內，按住 Space 停穩 1 秒。',
+  heading:'黃燈亮了，停還是走？',
+  intro:'從停止線前 90 公尺起步，最高時速 40 公里。留意前車、後照鏡和號誌，判斷能否平穩停車。若已來不及安全停車，確認前方安全後維持車速通過，避免急煞遭追撞。',
+  title:'紅綠燈・直行', description:'跟車接近路口，依車速與剩餘距離判斷。能安全停車就提早按住 Space 平穩煞車。若轉黃時已來不及安全停車，確認前方安全後維持車速，儘快通過路口。',
   items:[
-    ['紅燈停穩','車頭停在白線前 2 公尺內，保持靜止 1 秒。'],
-    ['綠燈再越線','等綠燈亮起再通過停止線。錯過綠燈可等下一輪。'],
+    ['停車位置','若能安全停車，請在白線前 2 公尺內停穩 1 秒。停得太遠時，慢慢靠近再停穩。'],
+    ['判讀號誌','黃燈時能安全停就停。來不及安全停車時，確認前方安全再通過，勿越線停車。'],
     ['靠左直行','通過斑馬線，從停止線起沿左側車道直行 18 公尺。'],
   ],
-  tip:'練習用號誌', advice:'第一次停穩後再等 4 秒才會轉綠。按住 Space 保持停車，持續按 S 會倒車。',
+  tip:'判斷停車距離', advice:'前車能通過，不代表你也來得及。看清號誌和白線距離，留意後車，決定平穩煞車或維持車速通過。',
 };
 const arrowStraight = {
   id:'straight', heading:'箭頭號誌・直行', title:'箭頭號誌・直行',
@@ -115,12 +115,15 @@ const meter = find('steering-meter');
 const steeringInput = find('steering-input');
 const controls = {
   KeyW: 'accelerate', ArrowUp: 'accelerate',
-  KeyS: 'brake', ArrowDown: 'brake',
+  KeyS: 'reverse', ArrowDown: 'reverse',
   KeyA: 'left', ArrowLeft: 'left',
   KeyD: 'right', ArrowRight: 'right',
-  Space: 'handbrake',
+  Space: 'brake',
   KeyQ: 'lookLeft', KeyE: 'lookRight',
 };
+const handbrakeLamp = find('handbrake-lamp');
+const handbrakeButton = find('handbrake-toggle');
+let toggleHandbrake = false;
 const stalkKeys = new Set(['ShiftLeft', 'ControlLeft', 'ShiftRight', 'ControlRight']);
 const stalkPresses = new Set();
 const keys = new Set();
@@ -143,6 +146,7 @@ let otherView;
 function clearControls() {
   car.keyCounter = false;
   car.lastKeySide = 0;
+  toggleHandbrake = false;
   keys.clear();
   stalkPresses.clear();
   pointers.clear();
@@ -281,7 +285,12 @@ window.addEventListener('keydown', (event) => {
     if (!event.repeat) stalkPresses.add(event.code);
     return;
   }
-  if (event.ctrlKey) return;
+  if (mode === 'driving' && event.code === 'KeyP' && !event.ctrlKey) {
+    event.preventDefault();
+    if (!event.repeat) toggleHandbrake = !toggleHandbrake;
+    return;
+  }
+  if (event.ctrlKey && event.code !== 'Space') return;
   const action = controls[event.code];
   if (action && mode === 'driving') {
     if (event.code === 'Space' && document.activeElement instanceof HTMLButtonElement) return;
@@ -322,7 +331,8 @@ for (const button of find('touch-controls').querySelectorAll('button')) {
     if (mode !== 'driving') return;
     event.preventDefault();
     button.setPointerCapture(event.pointerId);
-    if (button.dataset.control==='ControlRight') stalkPresses.add('ControlRight');
+    if (button===handbrakeButton) toggleHandbrake = !toggleHandbrake;
+    else if (button.dataset.control==='ControlRight') stalkPresses.add('ControlRight');
     else pointers.set(event.pointerId, button.dataset.control);
   });
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -337,7 +347,8 @@ function frame(time) {
   let glance = 0;
   let steeringKeys = 0;
   if (mode === 'driving') {
-    const input = { mouseTurn: drag ? mouseDragTurn(drag, car.steering, dt) : undefined };
+    const input = { toggleHandbrake, mouseTurn: drag ? mouseDragTurn(drag, car.steering, dt) : undefined };
+    toggleHandbrake = false;
     for (const code of stalkPresses) input[code] = true;
     stalkPresses.clear();
     for (const key of keys) input[controls[key]] = true;
@@ -377,7 +388,7 @@ function frame(time) {
       clearControls();
       mode = 'crashed';
       notice.textContent = '';
-      showOverlay('發生碰撞', '與道路車輛相撞，本次練習已結束。', '重新練習 →', `練習失敗 · ${lessonScore(car)} / 4 分`);
+      showOverlay(car.rearImpact ? '遭後車追撞' : '發生碰撞', car.rearImpact ? (car.light?.followerExpectsPass ? '後車誤以為你會通過黃燈，反應太晚而追撞。' : '後車未能及時停下。下次留意後照鏡和煞車距離。') : '與道路車輛相撞，本次練習已結束。', '重新練習 →', `練習失敗 · ${lessonScore(car)} / 4 分`);
     } else if (car.stage === 3) {
       clearControls();
       mode = 'complete';
@@ -387,9 +398,13 @@ function frame(time) {
       const summary = missed.length
         ? `需再練習的項目為「${missed.join('」、「')}」。`
         : car.light?.route ? '已正確判讀箭頭號誌，沿指定方向靠左通過路口。'
-        : car.light ? '已在紅燈前停穩，等綠燈通過斑馬線並靠左直行。' : '已從停車場安全駛入雙向街道，並沿左側車道前進。';
+        : car.light ? '已依號誌通過斑馬線並靠左直行。' : '已從停車場安全駛入雙向街道，並沿左側車道前進。';
       showOverlay(car.light ? '紅綠燈練習完成' : `${car.turn === 'right' ? '右' : '左'}轉練習完成`, summary, '再練習一次 →', `${lessonScore(car)} / 4 分`);
     }
+  }
+  if (handbrakeLamp.hidden === car.handbrake) {
+    handbrakeLamp.hidden = !car.handbrake;
+    handbrakeButton.setAttribute('aria-pressed', String(car.handbrake));
   }
   updateSignalHud();
   if (time > hideNotice && notice.textContent) notice.textContent = '';

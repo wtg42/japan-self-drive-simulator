@@ -9,7 +9,7 @@ publish = false
 name = "app"
 
 [dependencies]
-laravel-rust = "0.3"
+laravel-rust = "0.4"
 
 [profile.dev]
 debug = 0

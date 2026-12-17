@@ -225,6 +225,19 @@ function addSignage(scene) {
   scene.add(boardText);
 }
 
+// Build the traffic template once. Keep the silhouette, omit driver-only detail.
+export function trafficModel(model) {
+  const template = model.clone();
+  for (const name of ['CockpitDetail','WiperStalk','SignalStalk']) {
+    template.getObjectByName(name)?.removeFromParent();
+  }
+  const wheel = template.getObjectByName('SteeringWheel');
+  for (const part of [...(wheel?.children ?? [])]) {
+    if (part.userData.driverOnly) part.removeFromParent();
+  }
+  return template;
+}
+
 function otherCar(model, color) {
   const clone = model.clone();
   clone.traverse((object) => {
@@ -308,7 +321,7 @@ export async function createScene(container, wide=false, multilane=false) {
   const loader = new GLTFLoader();
   const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
     loader.loadAsync(multilane ? '/assets/multilane.glb?v=staggered-1' : wide ? '/assets/junction.glb' : '/assets/neighborhood.glb'),
-    loader.loadAsync('/assets/kei-car.glb?v=slim-mirrors-2'),
+    loader.loadAsync('/assets/kei-car.glb?v=cockpit-1'),
     loadSurfaces(),
     renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
     multilane ? loader.loadAsync('/assets/pedestrian.glb') : null,
@@ -335,7 +348,8 @@ export async function createScene(container, wide=false, multilane=false) {
   const colors = ['#596b77', '#a3ac99', '#8c4e43'];
   if (wide) colors.push('#d7a04b');
   if (multilane) colors.push('#e3ded2','#717d8b','#913f34','#f1eee6','#2f5057');
-  const traffic = colors.map((color) => otherCar(car, color));
+  const template = trafficModel(car);
+  const traffic = colors.map((color) => otherCar(template, color));
   const brakeLights = traffic.map(model => {
     const lamps = [];
     model.traverse(part => {
@@ -350,7 +364,7 @@ export async function createScene(container, wide=false, multilane=false) {
   });
   scene.add(...traffic);
   for (const [index, { x, z, heading }] of (wide ? [] : parkedVehicles).entries()) {
-    const parked = otherCar(car, ['#adb5bb', '#845240'][index]);
+    const parked = otherCar(template, ['#adb5bb', '#845240'][index]);
     parked.position.set(x, 0.018, z);
     parked.rotation.y = heading;
     parked.traverse(part => {

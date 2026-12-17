@@ -148,7 +148,7 @@ test('a held steering angle changes heading in opposite directions in forward an
   const forward = { ...createDrive(), steering: 180 };
   const reverse = { ...createDrive(), steering: 180 };
   drive(forward, { accelerate: true }, 10);
-  drive(reverse, { brake: true }, 10);
+  drive(reverse, { reverse: true }, 10);
   assert.ok(forward.heading > -Math.PI / 2);
   assert.ok(reverse.heading < -Math.PI / 2);
 });
@@ -408,7 +408,7 @@ test('parked car impacts block motion, count once per contact and allow backing 
   assert.equal(car.collisions, 1);
   assert.equal(car.crashed, false);
   const atImpact = car.z;
-  drive(car, {brake:true}, 40);
+  drive(car, {reverse:true}, 40);
   assert.ok(car.z > atImpact);
   drive(car, {accelerate:true}, 180);
   assert.equal(car.collisions, 2);

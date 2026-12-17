@@ -170,3 +170,5 @@ dialog dd{margin:0}
 .checklist li:not([aria-current]):not(.failed) p{display:none}
 .checklist .failed p{color:#962f22}
 @media(pointer:coarse){.touch-controls{flex-wrap:wrap}.touch-controls button{min-width:40px}}
+#handbrake-lamp{color:#ffbeab;border-left:1px solid #ffffff52;padding-left:8px;font-size:13px;align-self:center}
+#handbrake-toggle[aria-pressed=true]{background:#a02d24;color:white;border-color:#a02d24}
