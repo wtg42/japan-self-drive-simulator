@@ -114,11 +114,67 @@ def tiled_roof(x, h, z, a, b, tile):
     detail("Eaves",(x,h-.085,z),(2*a,.14,2*b),"#493930")
 
 
+def street_entry(face, sign, z, d, style):
+    # All fittings are measured from the gate, in the local frame of the house.
+    # The junction generator also rotates this entire assembly for cross streets.
+    dark, stone, metal = "#403c3a", "#adaca1", "#78756e"
+    cedar = ("#594137", "#996441", "#493930")[style]
+    def gate(name, inset, y, dz, depth, height, width, shade):
+        detail(name, (-sign*(3.07+inset),y,z+dz), (depth,height,width),shade)
+
+    run = abs(face)-.81-2.84
+    steps = max(1,round(run/.48))
+    gate("Path joints",run/2-.23,.02,0,run,.04,1.46,metal)
+    for i in range(steps):
+        gate("Paving slab",(i+.5)*run/steps-.23,.056,0,run/steps-.018,.04,1.44,stone)
+    for side in (-1,1):
+        dz = side*.93
+        gate("Pillar plinth",0,.19,dz,.38,.37,.38,metal)
+        gate("Pillar cap",0,1.19,dz,.39,.065,.39,metal)
+        gate("Gate light",0,1.29,dz,.21,.14,.21,"#f5eee0")
+        gate("Lamp hood",0,1.38,dz,.28,.045,.28,dark)
+        length = d/2-1.15
+        center = side*(1.11+length/2)
+        if style == 1:
+            for i in range(5):
+                gate("Cedar screen",0,.78+i*.095,center,.065,.072,length,cedar)
+            for i in (-1,0,1):
+                gate("Fence upright",.065,.96,center+i*(length/2-.07),.07,.53,.07,dark)
+        else:
+            for i in (-1,1):
+                gate("Vent recess",-.098,.51,center+i*.24,.015,.135,.43,dark)
+                for j in (-1,0,1):
+                    gate("Vent rib",-.11,.51,center+i*.24+j*.11,.03,.15,.035,stone)
+        if style == 2:
+            for i in range(8):
+                gate("Entry lattice",.11,.51,side*(.055+.095*i),.05,.84,.045,cedar)
+            gate("Gate pull",.065,.72,side*.055,.055,.21,.03,metal)
+            for y in (.15,.9):
+                gate("Lattice rail",.15,y,side*.4,.07,.05,.77,dark)
+    gate("Letter box",-.19,.84,-.93,.14,.39,.4,cedar)
+    gate("Mail slot",-.264,.91,-.93,.02,.044,.32,dark)
+    gate("Letter flap",-.28,.95,-.93,.067,.027,.43,metal)
+    gate("Intercom",-.17,1,.93,.044,.2,.125,stone)
+    gate("Door camera",-.195,1.04,.93,.014,.055,.075,dark)
+    gate("Call button",-.195,.956,.93,.014,.044,.045,metal)
+
+
+def street_drain(x,z,base=0):
+    detail("Drain surround",(x,base+.058,z),(.345,.012,.66),"#78756e")
+    detail("Drain channel",(x,base+.065,z),(.30,.006,.61),"#403c3a")
+    for i in range(-6,7):
+        detail("Grate rib",(x,base+.071,z+i*.046),(.31,.01,.019),"#adaca1")
+    detail("Grate spine",(x,base+.072,z),(.026,.012,.62),"#adaca1")
+
+
 def house(x, z, w, d, floors, wall, tile, detailed=True):
     h = floors * 2.55 + 0.28
     sign = 1 if x < 0 else -1
     face = x + sign*w/2
-    wood, trim = "#594137", "#403c3a"
+    # Stable variation independent of the foliage and traffic random streams.
+    style = (int(abs(z)//12) + 2 + int(sign>0)) % 3
+    nearby = abs(z) <= 80
+    wood, trim = ("#594137", "#996441", "#493930")[style], "#403c3a"
     def front(name, offset, y, dz, depth, height, width, shade, material=None):
         return detail(name,(face+sign*offset,y,z+dz),(depth,height,width),shade,material)
 
@@ -138,6 +194,19 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
         detail("Rain pipe",(face+sign*.08,h/2,z+side*(d/2-.14)),(.11,h,.11),trim)
         detail("Side window",(x,1.53,z+side*(d/2+.03)),(1.75,1.14,.09),"#536673","Window")
         detail("Side awning",(x,2.18,z+side*(d/2+.15)),(2,.09,.46),trim)
+        if nearby:
+            for dx in (-.88,0,.88):
+                detail("Side sash",(x+dx,1.53,z+side*(d/2+.09)),(.05,1.18,.045),trim)
+            detail("Side sill",(x,.923,z+side*(d/2+.11)),(1.94,.08,.24),trim)
+            detail("Side transom",(x,1.82,z+side*(d/2+.09)),(1.8,.05,.05),trim)
+    if nearby:
+        street_entry(face,sign,z,d,style)
+        front("Porch lining",.41,2.269,0,.97,.045,1.78,wood)
+        front("Porch light",.47,2.224,0,.19,.045,.47,"#f5eee0")
+        for side in (-1,1):
+            front("Door surround",.19,1.17,side*.665,.21,2.27,.10,wood)
+            front("Porch bracket",.32,2.16,side*.81,.62,.115,.09,trim)
+        front("Nameplate",.072,1.51,-.85,.07,.11,.235,"#adaca1")
     for floor in range(floors):
         y = 1.52+floor*2.55
         for dz in (-d*.275,d*.275):
@@ -145,6 +214,14 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
             front("Sliding window",.135,y,dz,.05,1.36,1.88,"#536673","Window")
             for col in (-.87,0,.87):
                 front("Mullion",.18,y,dz+col,.06,1.36,.055,trim)
+            if nearby:
+                front("Transom",.182,y+.35,dz,.059,.046,1.84,trim)
+                for col in (-.45,.45):
+                    front("Sash divider",.17,y+.515,dz+col,.05,.3,.032,wood)
+                if style == 2 or (style == 0 and floor == 0):
+                    for i in range(-6,7):
+                        front("Window screen",.30,y-.38,dz+i*.14,.056,.65,.036,wood)
+                    front("Screen rail",.30,y-.045,dz,.075,.061,1.98,wood)
             front("Sill",.16,y-.74,dz,.36,.095,2.14,trim)
             front("Sun shade",.22,y+.83,dz,.63,.105,2.34,trim)
         if floor:
@@ -165,6 +242,12 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
         detail("Garden wall",(-sign*3.07,.26,mid),(.19,.8,l),"#afa99e","Masonry")
         detail("Coping",(-sign*3.07,.68,mid),(.24,.075,l),"#78756e")
         detail("Gatepost",(-sign*3.07,.51,z+side*.93),(.32,1.3,.32),trim)
+        if nearby:
+            panels = round(l/.48)
+            for i in range(1,panels):
+                joint = mid-l/2+i*l/panels
+                if style == 1 or abs(joint-(z+side*(1.11+(d/2-1.15)/2))) > .48:
+                    detail("Wall joint",(-sign*2.972,.34,joint),(.008,.6,.012),"#78756e")
         detail("Hedge",(-sign*3.57,.61,mid),(.53,.86,l-.24),"#67813f","Hedge")
         foliage(-sign*3.57,1.16,mid,l,False,True)
 
@@ -263,6 +346,8 @@ def export(name):
         bpy.ops.object.select_all(action="DESELECT")
         for obj in objects:
             obj.select_set(True)
+            if not obj.modifiers:
+                continue
             bpy.context.view_layer.objects.active = obj
             for modifier in list(obj.modifiers):
                 bpy.ops.object.modifier_apply(modifier=modifier.name)
@@ -295,6 +380,10 @@ def junction(multilane=False):
             detail("Shoulder",(sign*(44+extra),.011,side*(2.86+extra)),(77,.018,.08),white)
             for k in range(9):
                 z = side*(12+extra+12*k)
+                if k < 7:
+                    x = sign*(4.7+extra)
+                    detail("Kerb stone",(x,.09,z),(.39,.026,11.96),"#99938a")
+                    street_drain(x,z,base=.049)
                 before = set(bpy.context.scene.objects)
                 house(sign*(7.4+RANDOM.random()*.6),z,5.1,7.4,1+(k+int(sign>0))%2,
                       ["#f0e4cb","#b2aba2","#c5c8b6"][k%3],"#515860",detailed=k==0)
@@ -374,7 +463,7 @@ def neighborhood():
     road_center = (road_start + road_end) / 2
     road_length = road_start - road_end
 
-    block("Ground", (0,-0.195,-65), (500,0.36,550), "#829356", "Grass")
+    detail("Ground", (0,-0.195,-65), (500,0.36,550), "#829356", "Grass")
     for side in (-1,1):
         detail("Driveway edging",(-5.29,.034,exit_z+side*(exit_half_width+.08)),
                (4.82,.095,.14),"#adaca1")
@@ -383,12 +472,12 @@ def neighborhood():
     for z in (3.6,4.47):
         foliage(-6.53,.56,z,.85,False,True)
         detail("Boxwood",(-6.53,.25,z),(.76,.52,.85),"#67813f","Hedge")
-    block("Two-way residential street", (0,-0.10,road_center), (2*edge,0.20,road_length), "#686971","Asphalt")
-    block("Parking lot asphalt", (lot_center,-0.087,exit_z), (lot_width,0.19,lot_depth), "#686971","Asphalt")
+    detail("Two-way residential street", (0,-0.10,road_center), (2*edge,0.20,road_length), "#686971","Asphalt")
+    detail("Parking lot asphalt", (lot_center,-0.087,exit_z), (lot_width,0.19,lot_depth), "#686971","Asphalt")
     apron_width = -edge - lot_right
-    block("Driveway apron", ((lot_right-edge)/2,-0.086,exit_z),
+    detail("Driveway apron", ((lot_right-edge)/2,-0.086,exit_z),
           (apron_width,0.19,2*exit_half_width), "#686971","Asphalt")
-    block("Exit stop line", (layout["stopX"],0.026,exit_z), (0.15,0.024,4.50), "#f5eee0")
+    detail("Exit stop line", (layout["stopX"],0.026,exit_z), (0.15,0.024,4.50), "#f5eee0")
 
     for side in (-1,1):
         spans = [(road_end, road_start)]
@@ -396,12 +485,14 @@ def neighborhood():
             spans = [(road_end,exit_z-exit_half_width), (exit_z+exit_half_width,road_start)]
         for start, end in spans:
             length, center = end-start, (start+end)/2
-            block("Narrow concrete gutter", (side*(edge+0.20),0.015,center),
+            detail("Narrow concrete gutter", (side*(edge+0.20),0.015,center),
                   (0.40,0.078,length), "#adaca1")
-            block("Road edge stripe", (side*(edge-0.13),0.012,center),
+            detail("Road edge stripe", (side*(edge-0.13),0.012,center),
                   (0.09,0.017,length), "#dedbcb")
             for z in range(int(start)+2,int(end)-1,5):
-                block("Concrete drain joint", (side*(edge+0.21),0.057,z),
+                if abs(z)<85 and (z-int(start)-2)%10 == 0:
+                    street_drain(side*(edge+.2),z+.6)
+                detail("Concrete drain joint", (side*(edge+0.21),0.057,z),
                       (0.32,0.009,0.034), "#817f75")
         for i, z in enumerate((17,7,-5,-17,-30,-44,-59,-75,-91,-107,-123,-139)):
             if side < 0 and z == 7:
@@ -416,7 +507,7 @@ def neighborhood():
         poles = (17,-8,-31,-56,-84,-109,-135)
         for z in poles:
             block("Utility pole", (x,3.35,z), (0.19,6.7,0.19), "#746f64", bevel=0.04)
-            block("Crossarm", (x,6.43,z), (1.35,0.14,0.15), "#69665d")
+            detail("Crossarm", (x,6.43,z), (1.35,0.14,0.15), "#69665d")
         for wire in (-0.49,0,0.49):
             wire_x = x + wire
             for tip, end in zip(poles,poles[1:]):
@@ -427,16 +518,16 @@ def neighborhood():
                     mesh("Utility wire",[(wire_x,ha,za),(wire_x,hb,zb),(wire_x,hb+0.038,zb),(wire_x,ha+0.038,za)],
                          [(0,1,2,3),(3,2,1,0)],"#555553")
     for z in range(int(road_start)-3,int(road_end)+2,-6):
-        block("Dashed center marking", (0,0.014,z), (0.09,0.018,2.9), "#eae1ca")
+        detail("Dashed center marking", (0,0.014,z), (0.09,0.018,2.9), "#eae1ca")
 
     for side in (-1,1):
         z = exit_z + side*(lot_depth/2 - 0.21)
-        block("Parking lot curb", (lot_center,0.08,z), (lot_width,0.16,0.20), "#bcb7a6")
+        detail("Parking lot curb", (lot_center,0.08,z), (lot_width,0.16,0.20), "#bcb7a6")
         end_z = z - side*0.44
         line_z = end_z - side*1.76
         for i in range(4):
             x = lot_left + 0.65 + i*2.55
-            block("Individual parking bay line", (x,0.025,line_z), (0.075,0.022,3.52), "#e9e0c9")
+            detail("Individual parking bay line", (x,0.025,line_z), (0.075,0.022,3.52), "#e9e0c9")
             if i < 3:
                 block("Concrete wheel stop", (x+1.27,0.075,end_z-side*0.36),
                       (0.86,0.15,0.15), "#aea997", bevel=0.035)
@@ -446,7 +537,7 @@ def neighborhood():
 
     sign_z = exit_z + exit_half_width + 0.18
     sign_x = layout["stopX"] - 0.54
-    block("Stop sign pole", (sign_x+.085,1.38,sign_z), (0.11,2.76,0.11), "#a9aead")
+    detail("Stop sign pole", (sign_x+.085,1.38,sign_z), (0.11,2.76,0.11), "#a9aead")
     for offset, shade, size, top, tip in ((0,"#f3eee3",0.51,2.78,1.88),
                                           (-0.018,"#ed2724",0.44,2.72,1.99)):
         x = sign_x + offset

@@ -319,8 +319,9 @@ export async function createScene(container, wide=false, multilane=false) {
   container.append(renderer.domElement);
 
   const loader = new GLTFLoader();
+  const streetAsset = multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
   const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
-    loader.loadAsync(multilane ? '/assets/multilane.glb?v=staggered-1' : wide ? '/assets/junction.glb' : '/assets/neighborhood.glb'),
+    loader.loadAsync(`/assets/${streetAsset}.glb?v=street-2`),
     loader.loadAsync('/assets/kei-car.glb?v=cockpit-1'),
     loadSurfaces(),
     renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
