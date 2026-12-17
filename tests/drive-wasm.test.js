@@ -39,3 +39,26 @@ test('WebAssembly assigns driver profiles from the supplied random samples', () 
   });
   assert.equal(typeof drive.simulation.exports.driver, 'function');
 });
+
+test('a shortened opposing green holds approaching cars at the 11 m stop line but lets committed traffic clear',()=>{
+  const car=drive.createDrive(()=>.5,'green-right');
+  const [inside,approaching]=car.traffic;
+  inside.z=-11;
+  inside.speed=approaching.speed=5.8;
+  car.light.elapsed=23;
+  for(const phase of ['yellow','red','red']) {
+    for(let frame=0;frame<120;frame++) {
+      car.light.opposingPhase=phase;
+      car.light.crossPhase=frame>60 && phase==='red' ? 'green' : 'red';
+      drive.stepDrive(car,{},1/60);
+      assert.ok(approaching.z<=-12.8);
+    }
+  }
+  assert.ok(inside.z>7.8);
+  assert.equal(approaching.speed,0);
+  assert.ok(approaching.braking);
+  car.light.opposingPhase='green';
+  car.light.crossPhase='red';
+  drive.stepDrive(car,{},1/60);
+  assert.ok(approaching.speed>0);
+});

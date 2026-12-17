@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createDrive, lessonScore, mouseDragTurn, road, stepDrive } from '../resources/js/driving.js';
+import { createDrive, lessonPoints, lessonScore, mouseDragTurn, road, stepDrive } from '../resources/js/driving.js';
 
 function drive(car, input, frames) {
   for (let i = 0; i < frames; i++) stepDrive(car, input, 1 / 60);
@@ -567,4 +567,52 @@ test('automatic centering slows to a stop at constant speed across frame rates',
     return frames/hz;
   });
   assert.ok(Math.max(...times)-Math.min(...times) <= 1/30);
+});
+
+test('points accrue only after each objective is passed, with safety awarded at the finish', () => {
+  const car = {...atExit(), traffic:[]};
+  assert.equal(lessonScore(car), 0);
+  drive(car, {}, 60);
+  assert.equal(lessonScore(car), 1);
+  drive(car, {}, 60);
+  assert.equal(lessonScore(car), 1);
+  Object.assign(car, {x:-road.laneWidth/2, z:road.drivewayZ-4, heading:0, lookedLeft:true, lookedRight:true});
+  drive(car, {accelerate:true}, 1);
+  assert.equal(lessonScore(car), 2);
+  drive(car, {accelerate:true}, 360);
+  assert.equal(lessonScore(car), 4);
+  assert.equal(lessonScore(createDrive()), 0);
+});
+
+test('skipped objectives and repeated collisions never cost earned points or award progress', () => {
+  const car = {...createDrive(), stage:1, failed:new Set([0])};
+  assert.equal(lessonScore(car), 0);
+  car.stage = 2;
+  assert.equal(lessonScore(car), 1);
+  car.collisions = 3;
+  car.failed.add(2);
+  assert.equal(lessonScore(car), 1);
+  car.stage = 3;
+  assert.equal(lessonScore(car), 1);
+});
+
+test('a crash ends scoring without granting safety or unfinished objectives', () => {
+  const car = {...createDrive(), crashed:true, stage:1, collisions:1};
+  assert.equal(lessonScore(car), 1);
+  assert.deepEqual(lessonPoints(car), [1,0,0,0]);
+});
+
+test('pending gap and safety stay unscored until resolved', () => {
+  const car = {...createDrive(), stage:2, x:-road.laneWidth/2, heading:0, joining:true, turn:'left', lookedLeft:true, lookedRight:true};
+  const vehicle = {braking:true, speed:1};
+  car.mergeTraffic.add(vehicle);
+  car.failed.add(1);
+  assert.deepEqual(lessonPoints(car), [1,null,null,null]);
+  assert.equal(lessonScore(car), 1);
+  vehicle.braking = false;
+  assert.deepEqual(lessonPoints(car), [1,0,null,null]);
+  vehicle.speed = 0;
+  stepDrive(car, {}, 1/60);
+  assert.equal(lessonScore(car), 2);
+  assert.deepEqual(lessonPoints(car), [1,1,null,null]);
 });

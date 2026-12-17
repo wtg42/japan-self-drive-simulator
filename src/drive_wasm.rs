@@ -10,7 +10,7 @@ const KEYBOARD_COUNTER_RATE: f64 = KEYBOARD_RATE * 2.;
 const MAX_CENTERING_RATE: f64 = 180.;
 const MOUSE_RATE: f64 = 364.5;
 
-const _: () = assert!(size_of::<Vehicle>() == 14 * size_of::<f64>());
+const _: () = assert!(size_of::<Vehicle>() == 15 * size_of::<f64>());
 const _: () = assert!(size_of::<Player>() == 11 * size_of::<f64>());
 
 fn approach(value: f64, goal: f64, amount: f64) -> f64 {
@@ -31,9 +31,16 @@ struct Road {
 }
 
 impl Road {
-    fn contains(&self, x: f64, z: f64) -> bool {
+    fn contains(&self, x: f64, z: f64, branch: f64, junction: u32) -> bool {
+        if junction > 0 {
+            let extra = if junction >= 4 { 3. } else { 0. };
+            return (x.abs() < 4.5 + extra - W && z.abs() < 100. - L)
+                || (z.abs() < 3. + extra - W && x.abs() < 65. - L);
+        }
         let offset = (z - self.exit).abs();
-        (x > self.left + W && x <= self.right && offset < self.depth / 2. - W)
+        // The optional eastbound arm ends at the existing garden wall.
+        (branch.is_finite() && x >= 0. && x < 11.85 - L && (z - branch).abs() < self.lane - W)
+            || (x > self.left + W && x <= self.right && offset < self.depth / 2. - W)
             || (x > self.right - 0.3 && x <= -self.lane / 2. && offset <= self.width / 2. - 0.35)
             || (x.abs() < self.lane - W && z > self.end + L && z < self.start - L)
     }
@@ -63,6 +70,7 @@ struct Vehicle {
     action: f64,
     braking: f64,
     wrapped: f64,
+    route: f64, // ±1 through, ±2 right. Positive approaches from the south.
 }
 
 #[repr(C)]
@@ -195,17 +203,17 @@ extern "C" fn mouse(turn: f64, mut angle: f64, dt: f64, mut rate: f64) -> *const
 }
 
 impl Pose {
-    // Separating axes for a rotated player and a road-aligned obstacle.
+    // Project onto both pairs of local axes, including turning traffic.
     fn intersects(self, other: Pose, margin: f64) -> bool {
         let dx = self.x - other.x;
         let dz = self.z - other.z;
-        let (s, c) = self.heading.sin_cos();
+        let (s, c) = (self.heading - other.heading).sin_cos();
         let across = W * (1. + c.abs()) + L * s.abs() + margin;
         let along = L * (1. + c.abs()) + W * s.abs() + margin;
-        dx.abs() < across
-            && dz.abs() < along
-            && (dx * c - dz * s).abs() < across
-            && (dx * s + dz * c).abs() < along
+        [self.heading, other.heading].into_iter().all(|angle| {
+            let (sin, cos) = angle.sin_cos();
+            (dx * cos - dz * sin).abs() < across && (dx * sin + dz * cos).abs() < along
+        })
     }
 
     fn toward(self, next: Pose, t: f64) -> Pose {
@@ -318,6 +326,96 @@ impl Vehicle {
     }
 }
 
+impl Vehicle {
+    fn junction_motion(&mut self, player: &Player, phase: u32, dt: f64) -> Pose {
+        let sign = self.route.signum();
+        // East/west traffic uses the two lanes on its left. Once released,
+        // a vehicle already in motion continues through the intersection.
+        if self.route.abs() == 3. {
+            let old = self.speed;
+            if matches!(phase, 3 | 5) || old > 0. {
+                self.speed = approach(old, self.cruise, dt * 1.7);
+            }
+            self.braking = (self.speed == 0.) as u8 as f64;
+            self.action = Action::Cruise as u8 as f64;
+            let mut next = self.pose;
+            next.x += sign * (old + self.speed) * 0.5 * dt;
+            return next;
+        }
+        let turn = self.route.abs() == 2.;
+        let mut target = self.cruise;
+        let mut clearance = f64::INFINITY;
+        let old = self.speed;
+        let z = self.pose.z * sign;
+        if phase >= 4 && sign < 0. && z >= 11. + L {
+            clearance = z - 11. - L - 0.35;
+        } else if phase < 4 && z >= 8. + L && phase != 3 && phase != self.route.abs() as u32 {
+            clearance = z - 8. - L - 0.35;
+        }
+        // Follow a merging vehicle without accelerating through its rear bumper.
+        if sign > 0. && z > 5. && (self.pose.x - player.pose.x).abs() < 1.8 {
+            let ahead = z - player.pose.z;
+            if ahead > 0. {
+                let gap = ahead - 2. * L;
+                target = target.min(((gap - 1.8) / 1.35).max(0.));
+            }
+        }
+        target = target.min((2. * 3. * clearance.max(0.)).sqrt());
+        self.speed = approach(
+            old,
+            target,
+            dt * if target < old { self.deceleration } else { 1.7 },
+        );
+        let distance = ((old + self.speed) * 0.5 * dt).min(clearance.max(0.));
+        if clearance <= distance + 1e-8 {
+            self.speed = 0.;
+        }
+        self.braking = (self.speed < old || self.speed == 0.) as u8 as f64;
+        self.action = if self.braking > 0. {
+            Action::Follow
+        } else {
+            Action::Cruise
+        } as u8 as f64;
+        let mut next = self.pose;
+        if !turn || z - distance >= 5. {
+            next.z -= sign * distance;
+        } else {
+            // Quarter-circle from the central lane to the left side of the exit.
+            const R: f64 = 6.5;
+            self.wait += distance - (z - 5.).max(0.);
+            let arc = self.wait.min(R * std::f64::consts::FRAC_PI_2);
+            let angle = arc / R;
+            next.x = sign * (R * (1. - angle.cos()) + self.wait - arc);
+            next.z = sign * (5. - R * angle.sin());
+            next.heading = if sign > 0. {
+                -angle
+            } else {
+                std::f64::consts::PI - angle
+            };
+        }
+        next
+    }
+}
+
+impl Frame {
+    fn junction_traffic(&mut self, phase: u32, dt: f64) {
+        for i in 0..self.cars.len() {
+            let mut car = self.cars[i];
+            let next = car.junction_motion(&self.player, phase, dt);
+            if self.player.pose.intersects(next, 0.) {
+                car.pose = car
+                    .pose
+                    .before_contact(next, |p| self.player.pose.intersects(p, 0.));
+                self.player.impact(i);
+                self.cars[i] = car;
+                return;
+            }
+            car.pose = next;
+            self.cars[i] = car;
+        }
+    }
+}
+
 impl Frame {
     fn traffic(&mut self, parked: usize, stage: u32, dt: f64) {
         let player = &mut self.player;
@@ -395,9 +493,11 @@ impl Player {
         turn: f64,
         key_counter: bool,
         mouse: f64,
+        branch: f64,
+        junction: u32,
         dt: f64,
     ) {
-        let limit = if stage < 2 { 3.65 } else { 7.35 };
+        let limit = if stage < 2 && junction == 0 { 3.65 } else { 7.35 };
         if pedals != 1 {
             self.throttle = 0.;
         }
@@ -454,13 +554,15 @@ impl Player {
                 .pose
                 .before_contact(next, |p| p.intersects(cars[i].pose, 0.));
             self.impact(i);
-        } else if road.contains(next.x, next.z) {
+        } else if road.contains(next.x, next.z, branch, junction) {
             self.pose = next;
         } else if bouncing {
             // A second edge at a corner must not start another bounce.
             self.rebound = 0.;
-        } else if self.speed != 0. && road.contains(self.pose.x, self.pose.z) {
-            self.pose = self.pose.before_contact(next, |p| !road.contains(p.x, p.z));
+        } else if self.speed != 0. && road.contains(self.pose.x, self.pose.z, branch, junction) {
+            self.pose = self
+                .pose
+                .before_contact(next, |p| !road.contains(p.x, p.z, branch, junction));
             self.curb = self.speed;
             let distance = (0.025 + self.speed.abs() * 0.025).min(0.16);
             self.rebound = -self.speed.signum() * (2. * 9. * distance).sqrt();
@@ -492,6 +594,8 @@ extern "C" fn step(
     mouse: f64,
     dt: f64,
     rebound: f64,
+    branch: f64,
+    phase: u32,
 ) -> *const Player {
     FRAME.with_borrow_mut(|f| {
         f.player = Player {
@@ -503,7 +607,21 @@ extern "C" fn step(
             rebound,
             ..Player::default()
         };
-        f.traffic(parked, stage, dt);
+        // 4 holds opposing traffic until the approach trigger, 5 releases both lanes.
+        if phase > 0 {
+            if phase != 4 {
+                let signal = match phase {
+                    5 => 1,
+                    6 => 3,
+                    7 => 4, // Opposing stop, cross street still red.
+                    8 => 5, // Opposing stop, cross street released.
+                    _ => phase - 1,
+                };
+                f.junction_traffic(signal, dt);
+            }
+        } else {
+            f.traffic(parked, stage, dt);
+        }
         if f.player.obstacle < 0. {
             f.player.drive(
                 &f.road,
@@ -513,6 +631,8 @@ extern "C" fn step(
                 turn,
                 key_counter,
                 mouse,
+                branch,
+                phase,
                 dt,
             );
         }

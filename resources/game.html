@@ -6,19 +6,28 @@
   <meta name="theme-color" content="#f6f5f0">
   <link rel="icon" href="data:,">
   <title>日本自駕練習 | Japan Drive</title>
-  <link rel="stylesheet" href="/build/game.css?v=center-1">
-  <script type="module" src="/build/game.js?v=center-1"></script>
+  <link rel="stylesheet" href="/build/game.css?v=multilane-1">
+  <script type="module" src="/build/game.js?v=staggered-1"></script>
 </head>
 <body>
   <header class="top">
     <div class="top-inner">
       <a class="brand" href="/" aria-label="Japan Drive 首頁"><span class="emblem">日</span><span>JAPAN<span class="brand-accent">DRIVE</span><small>日本自駕練習</small></span></a>
-      <button type="button" id="help" class="help"><span aria-hidden="true">ⓘ</span> 操作說明</button>
+      <div class="game-actions">
+        <a href="/" class="back-link">← 選關</a>
+        <button type="button" id="help" class="help"><span aria-hidden="true">ⓘ</span> 操作說明</button>
+      </div>
     </div>
   </header>
   <main>
     <section class="intro" aria-labelledby="title">
-      <div class="tag"><span></span> 日本自駕訓練場</div>
+      <nav class="lessons" aria-label="選擇練習關卡">
+        <button type="button" id="parking" disabled aria-pressed="true">01　停車場出發</button>
+        <button type="button" id="signal" disabled aria-pressed="false">02　紅綠燈・直行</button>
+        <button type="button" id="straight" disabled aria-pressed="false">03 A　箭頭直行</button>
+        <button type="button" id="right" disabled aria-pressed="false">03 B　切道右轉</button>
+        <button type="button" id="green-right" disabled aria-pressed="false">04　綠燈右轉</button>
+      </nav>
       <h1 id="title">第一次在日本開車？</h1>
       <p>從路旁停車場出發，停在出口觀察來車，選擇左轉或右轉，沿行進方向的左側車道前進。</p>
     </section>
@@ -35,6 +44,7 @@
             <div class="steering-track" aria-hidden="true"><i></i><b></b></div>
           </div>
           <div class="speed" aria-label="車速"><span id="speed">00</span><small>km/h</small></div>
+          <div id="signal-hud" hidden><i></i><b></b><span></span></div>
           <div class="notice" id="notice" aria-live="polite"></div>
           <div class="overlay" id="overlay">
             <div class="overlay-card">
@@ -42,13 +52,17 @@
               <h2 id="overlay-title">停車場出發</h2>
               <p id="overlay-description">駛到停車場出口，在停止線前停穩。</p>
               <button class="primary" id="start" type="button" disabled>載入街景…</button>
+              <button type="button" class="primary" id="next-lesson" hidden>下一關・紅綠燈 →</button>
             </div>
           </div>
         </div>
         <div class="control-bar" aria-label="快捷鍵">
+          <span><strong>雙手操作</strong>　一手握滑鼠轉方向盤，另一手用鍵盤控制油門、煞車和撥桿。也可用鍵盤轉向。</span>
           <span><kbd>W</kbd><kbd>↑</kbd> 加速</span>
           <span><kbd>S</kbd><kbd>↓</kbd> 煞車／倒車</span>
-          <span>按住滑鼠左鍵，以盤心為準左右拖曳</span>
+          <span><kbd>A</kbd> 左轉 <kbd>D</kbd> 右轉，按越久轉越多</span>
+          <span>滑鼠左鍵　按住方向盤左右拖曳，離盤心越遠轉角越大</span>
+          <span>按住撥桿上下拖曳</span>
           <span><kbd>Space</kbd> 手煞車</span>
           <span><kbd>Q</kbd><kbd>E</kbd> 左右看</span>
           <span>右撥桿 <kbd>右 Shift</kbd> 左轉燈 <kbd>右 Ctrl</kbd> 右轉燈</span>
@@ -56,6 +70,7 @@
           <button type="button" id="reset" title="重新開始 (R)">↻ <span>重來</span></button>
         </div>
         <div class="touch-controls" id="touch-controls" aria-label="觸控駕駛">
+          <button type="button" data-control="ControlRight">右燈</button>
           <button type="button" data-control="lookLeft">看左</button>
           <button type="button" data-control="lookRight">看右</button>
           <button type="button" data-control="left" aria-label="向左轉">←</button>
@@ -67,17 +82,17 @@
       </section>
       <aside class="sidebar" aria-labelledby="lesson-title">
         <div class="lesson">
-          <span class="lesson-label">本關任務</span>
+          <span class="lesson-label">本關評分</span>
           <h2 id="lesson-title">停車場出發</h2>
-          <div class="progress-text"><span>練習進度</span><strong id="progress-label">0 / 3</strong></div>
-          <progress id="progress" value="0" max="3" aria-label="練習進度"></progress>
+          <div class="progress-text"><span id="score-caption">每項 1 分</span><strong id="progress-label" aria-live="polite">0 / 4 分</strong></div>
+          <progress id="progress" value="0" max="4" aria-label="本關得分"></progress>
           <ol class="objectives" id="objectives">
-            <li aria-current="step"><span class="step">1</span><div><h3>停在停車場出口</h3><p>在白色停止線前停穩一秒。</p></div></li>
-            <li><span class="step">2</span><div><h3>確認來車，左轉或右轉</h3><p>用 Q、E 查看兩側。左轉進近側車道，右轉要等雙向都安全再進遠側車道。</p></div></li>
-            <li><span class="step">3</span><div><h3>沿左側車道前進</h3><p>轉正車身，保持中央線在右側，沿左側行駛 18 公尺。</p></div></li>
+            <li aria-current="step"><span class="step">1</span><div><h3>停在停車場出口</h3><span class="points">待評</span><p>在白色停止線前停穩一秒。</p></div></li>
+            <li><span class="step">2</span><div><h3>確認來車，左轉或右轉</h3><span class="points">待評</span><p>用 Q、E 查看兩側。左轉進近側車道，右轉要等雙向都安全再進遠側車道。</p></div></li>
+            <li><span class="step">3</span><div><h3>沿左側車道前進</h3><span class="points">待評</span><p>轉正車身，保持中央線在右側，沿左側行駛 18 公尺。</p></div></li>
           </ol>
           <div id="safety" class="safety" role="status">
-            <strong>全程無碰撞</strong><span id="collision-count">碰撞 0 次</span>
+            <div><strong>全程無碰撞</strong><span id="collision-count">碰撞 0 次</span></div><span class="points">待結算</span>
           </div>
         </div>
         <div class="tip"><span class="tip-icon" aria-hidden="true">↖</span><div><strong>狹窄車道</strong><p>來車可能禮讓，也可能繼續直行。先看兩側，確認車輛停妥或有足夠空檔再駛出。</p></div></div>
@@ -89,11 +104,14 @@
     <form method="dialog">
       <button class="close" aria-label="關閉操作說明">×</button>
       <h2>操作說明</h2>
+      <p>一手用滑鼠控制方向盤，另一手用鍵盤控制油門和煞車。方向燈和雨刷可用鍵盤或滑鼠操作。</p>
       <dl>
         <dt>W ／ ↑</dt><dd>向前加速</dd>
         <dt>S ／ ↓</dt><dd>煞車，停穩後持續按可倒車</dd>
-        <dt>滑鼠左鍵</dt><dd>指示器位於方向盤中心，按住左鍵左右拖曳。游標在盤心左邊就左轉，右邊就右轉，移回盤心就回正。橫條兩端各為 540°。</dd>
-        <dt>A、D ／ ←、→</dt><dd>一般每秒 180°。換按反方向鍵時加倍至每秒 360°，過中線仍維持，直到放開或打滿。</dd>
+        <dt>鍵盤轉向</dt><dd>按住 A 或 ← 向左打方向盤，按住 D 或 → 向右打。輕點可微調，按住越久轉得越多，左右各可轉 540°。一般每秒轉 180°，換按反方向鍵時加快至每秒 360°，直到放開或打滿。</dd>
+        <dt>滑鼠轉向</dt><dd>游標移到方向盤上變成手掌時，按住左鍵左右拖曳。以盤心為準，往左打左、往右打右。從盤心到橫條右端的一半是右轉 270°，到最右端是 540°。停在原處就保持目標角度，拖回盤心可主動回正。</dd>
+        <dt>操作範圍</dt><dd>按住方向盤後可拖出輪圈，經過撥桿也不會誤觸。拖曳方向盤時優先使用滑鼠，放開後才能改用鍵盤轉向。</dd>
+        <dt>滑鼠撥桿</dt><dd>在右撥桿按住左鍵，上撥打左轉燈，下撥打右轉燈，同向再撥一次可取消。左撥桿上撥開雨刷，下撥關雨刷。每次按住只撥一次，放開後才能換操作區域。</dd>
         <dt>滑鼠轉速</dt><dd>每幀依目標與方向盤的角度差調整。差距越大，加速越快，最高每秒 364.5°。接近目標時減速，到位就停。反打也適用相同規則。</dd>
         <dt>轉向長條</dt><dd>滑鼠放開後長條留在盤心，使用方向鍵時移到上方。橘色長條顯示目標角度，白色刻線代表實際角度。轉動時顯示轉速，到達目標後顯示保持。</dd>
         <dt>方向盤回正</dt><dd>放開滑鼠或方向鍵後，車速越快、偏離盤心越多，回正越快，最高每秒 180°。接近盤心會減速，停車時保持角度。</dd>
@@ -101,7 +119,11 @@
         <dt>Q ／ E</dt><dd>按住看左或看右，放開後回正</dd>
         <dt>右撥桿・方向燈</dt><dd>按右 Shift 上撥打左轉燈，按右 Ctrl 下撥打右轉燈。再按同鍵可取消，轉彎後方向盤回正也會自動取消。</dd>
         <dt>左撥桿・雨刷</dt><dd>按左 Shift 上撥開啟雨刷，按左 Ctrl 下撥關閉。雨刷會完成這一趟再歸位。</dd>
-        <dt>評分</dt><dd>三項駕駛任務加上全程無碰撞，共四項。撞到停放車輛會扣分，可倒車繼續。撞到道路上的來車會立即失敗，必須重來。</dd>
+        <dt>第 1 關評分</dt><dd>從 0 分開始。停穩、確認來車並安全轉彎、靠左行駛 18 公尺，各得 1 分。全程無碰撞再得 1 分，滿分 4 分。撞到停放車輛仍可繼續，撞到道路上的車輛則立即結束，保留已得分數。</dd>
+        <dt>第 2 關評分</dt><dd>紅燈時車頭停在停止線前 2 公尺內滿 1 秒，等綠燈再越線，靠左直行 18 公尺，全程無碰撞（含碰到路緣）。每項 1 分。這是練習用號誌，第一次停穩後再等 4 秒才轉綠。按住 Space 可避免停下後倒車。</dd>
+        <dt>03 B 變換車道</dt><dd>在直行道起步，按右 Ctrl 打右燈，切入前 5 秒內按住 E 至少 0.35 秒。確認右側車距，切入中央右轉專用道後再停穩。碰撞結束時會區分未通過及未測項目。</dd>
+        <dt>第 3 關箭頭號誌</dt><dd>先停穩 1 秒，再看下排綠色箭頭。主燈是紅燈時，↑ 只開放直行，→ 只開放右轉。車頭首次越線時判定，越線後改變方向也會檢查。右轉後駛入支路左側。每項 1 分。</dd>
+        <dt>04 圓形綠燈右轉</dt><dd>「時差式」表示雙向號誌不同步。本關對向全天禁右轉，對向先轉黃、紅，我方仍亮圓形綠燈。仍要確認最後一輛車已通過或停穩。從直行道起步，打右燈並按住 E 查看右後方，再切入右轉道。沿白色引導虛線右轉。紅燈不可越線。若已在路口內等候右轉，換燈時確認安全後儘速駛離，迫使橫向來車停下會判定不合格。勿妨礙對向直行或左轉車。右側斑馬線有行人正在或準備過街時，停在斑馬線前禮讓。車流和行人會循環出現。確認兩條對向車道都有足夠空檔、斑馬線已清空後再轉入任一同向車道，碰撞車輛或行人會結束練習。</dd>
         <dt>R</dt><dd>重新開始</dd>
         <dt>Esc</dt><dd>暫停或繼續練習</dd>
       </dl>

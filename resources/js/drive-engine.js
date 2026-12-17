@@ -31,7 +31,7 @@ export const constants = engine
 const actions = [null, 'cruise', 'emergency', 'yield', 'follow'];
 
 // This is a scratch view, never retained by a lesson. prepare() can grow Wasm memory.
-const vehicleSize = 14;
+const vehicleSize = 15;
 let view;
 function memory() {
   if (view?.buffer !== engine.memory.buffer) view = new Float64Array(engine.memory.buffer);
@@ -69,19 +69,21 @@ export function trafficDriver(cruise, random = Math.random) {
 }
 
 export function simulate(car, parked, input, dt) {
-  const count = parked.length + car.traffic.length;
+  const traffic = car.crossTraffic ? car.traffic.concat(car.crossTraffic) : car.traffic;
+  const count = parked.length + traffic.length;
   const base = engine.prepare(count) / 8;
   const data = memory();
   // Vehicle in src/drive_wasm.rs. Put parked cars first for collision priority.
   for (let i = 0, p = base; i < count; i++, p += vehicleSize) {
     const moving = i >= parked.length;
-    const v = moving ? car.traffic[i - parked.length] : parked[i];
+    const v = moving ? traffic[i - parked.length] : parked[i];
     const driver = moving ? (v.driver ??= trafficDriver(v.speed)) : null;
     data[p] = v.x;
     data[p+1] = v.z;
     data[p+2] = v.heading;
     data[p+10] = Number(car.contacts.has(v));
     if (!moving) continue;
+    data[p+14] = v.route ?? 0;
     data[p+3] = v.speed;
     data[p+4] = driver.cruise;
     data[p+5] = Number(driver.yields);
@@ -97,14 +99,25 @@ export function simulate(car, parked, input, dt) {
   if (car.blockedPedal !== pedal) car.blockedPedal = 0;
   const activePedal = car.blockedPedal || car.rebound ? 0 : pedal;
   const turn = Number(Boolean(input.left)) - Number(Boolean(input.right));
+  // Multilane phases: hold, through, cross. The last two have a variant
+  // that holds opposing traffic at its own stop line during a staggered signal.
+  let phase = 0;
+  if (car.junction?.multilane) {
+    const stopOpposing = car.light.opposingPhase && car.light.opposingPhase!=='green';
+    phase = car.light.elapsed===0 ? 4 : (car.light.crossPhase==='green' ? 6 : 5) + (stopOpposing ? 2 : 0);
+  } else if (car.junction) {
+    phase = car.light.arrow==='straight' ? 2 : car.light.arrow==='right' ? 3 : 1;
+  }
   const result = engine.step(parked.length, car.x, car.z, car.heading, car.speed,
-    car.steering, car.throttleTime, car.stage, activePedal, turn, car.keyCounter, input.mouseTurn ?? NaN, dt, car.rebound) / 8;
+    car.steering, car.throttleTime, car.stage, activePedal, turn, car.keyCounter, input.mouseTurn ?? NaN, dt, car.rebound, car.light?.branch ?? NaN, phase) / 8;
 
   for (let i = 0, p = base; i < count; i++, p += vehicleSize) {
     const moving = i >= parked.length;
-    const v = moving ? car.traffic[i - parked.length] : parked[i];
+    const v = moving ? traffic[i - parked.length] : parked[i];
     if (!data[p+10]) car.contacts.delete(v);
     if (!moving || !data[p+11]) continue;
+    v.x = data[p];
+    v.heading = data[p+2];
     v.z = data[p+1];
     v.speed = data[p+3];
     v.wait = data[p+8];
@@ -123,7 +136,7 @@ export function simulate(car, parked, input, dt) {
   const hit = data[result+8];
   if (hit >= 0) {
     car.crashed = hit >= parked.length;
-    const obstacle = car.crashed ? car.traffic[hit-parked.length] : parked[hit];
+    const obstacle = car.crashed ? traffic[hit-parked.length] : parked[hit];
     if (!car.contacts.has(obstacle)) {
       car.contacts.add(obstacle);
       car.collisions++;
@@ -140,4 +153,53 @@ export function simulate(car, parked, input, dt) {
     if (car.curbImpact.age >= .36 || car.crashed) car.curbImpact = null;
   }
   return {forwardX:data[result+6], forwardZ:data[result+7]};
+}
+
+export function bindCockpitMouse(view, getHub, pick, press) {
+  let grip = null;
+  function release() {
+    view.style.cursor = '';
+    if (!grip) return;
+    const {id} = grip;
+    grip = null;
+    if (view.hasPointerCapture(id)) view.releasePointerCapture(id);
+  }
+  function hit(event, rect) {
+    return pick((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height);
+  }
+  view.addEventListener('pointerdown', event => {
+    if (grip || event.pointerType !== 'mouse' || event.button !== 0) return;
+    const rect = view.getBoundingClientRect();
+    const part = hit(event, rect);
+    if (!part) return;
+    event.preventDefault();
+    view.setPointerCapture(event.pointerId);
+    grip = {id:event.pointerId, part, y:event.clientY, wheel:null};
+    if (part === 'wheel') {
+      grip.wheel = startMouseDrag(event.clientX, rect, getHub());
+      view.classList.add('hub-meter');
+    }
+    view.style.cursor = 'grabbing';
+  });
+  view.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse') return;
+    const rect = view.getBoundingClientRect();
+    if (!grip) {
+      view.style.cursor = hit(event, rect) ? 'grab' : '';
+      return;
+    }
+    if (event.pointerId !== grip.id) return;
+    if (!(event.buttons & 1)) return release();
+    if (grip.wheel) return moveMouseDrag(grip.wheel, event.clientX, rect, getHub());
+    const dy = event.clientY - grip.y;
+    if (grip.fired || Math.abs(dy) < 10) return;
+    grip.fired = true;
+    press((dy < 0 ? 'Shift' : 'Control') + (grip.part === 'signal' ? 'Right' : 'Left'));
+  });
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    view.addEventListener(name, event => {
+      if (event.pointerId === grip?.id) release();
+    });
+  }
+  return {release, get wheel() { return grip?.wheel ?? null; }};
 }

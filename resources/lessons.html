@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5f0">
+  <link rel="icon" href="data:,">
+  <title>選擇練習關卡 | Japan Drive</title>
+  <link rel="stylesheet" href="/build/game.css?v=crossroads-1">
+</head>
+<body class="menu">
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/" aria-label="Japan Drive 首頁"><span class="emblem">日</span><span>JAPAN<span class="brand-accent">DRIVE</span><small>日本自駕練習</small></span></a>
+      <span class="menu-note">左側通行　／　右駕</span>
+    </div>
+  </header>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      <g id="tree">
+        <circle cx="2" cy="3" r="13" fill="#384d3733"/>
+        <circle r="13" fill="#89a574"/>
+        <circle cx="-3" cy="-3" r="9" fill="#a4bb88"/>
+      </g>
+      <g id="street">
+        <path d="M100 -15V215" stroke="#f3eee0" stroke-width="96"/>
+        <path d="M100 -15V215" stroke="#525f60" stroke-width="84"/>
+        <path d="M100 -15V215" stroke="#faf6df" stroke-width="2" stroke-dasharray="14 10"/>
+        <path d="M62 -15V215 M138 -15V215" stroke="#eae3cc" stroke-width="1.6"/>
+        <use href="#tree" x="22" y="29"/><use href="#tree" x="37" y="50"/>
+        <use href="#tree" x="168" y="165"/><use href="#tree" x="188" y="143"/>
+        <path d="M-2 150H31V215H-2 M170 -15H210V30H170Z" fill="#b49e85" stroke="#f7efd9" stroke-width="5"/>
+      </g>
+      <g id="junction">
+        <use href="#street"/>
+        <path d="M145 66H215" stroke="#f3eee0" stroke-width="94"/>
+        <path d="M95 66H215" stroke="#525f60" stroke-width="84"/>
+        <path d="M142 66H215" stroke="#faf6df" stroke-width="2" stroke-dasharray="14 10"/>
+        <path d="M142 28H215 M142 104H215" stroke="#eae3cc" stroke-width="1.6"/>
+        <use href="#crossing"/>
+      </g>
+      <g id="crossing">
+        <path d="M65 124H136" stroke="#fff9ea" stroke-width="15" stroke-dasharray="6 5"/>
+        <path d="M64 139H97" stroke="#fff9ea" stroke-width="4"/>
+      </g>
+      <g id="car">
+        <rect x="-11" y="-19" width="25" height="42" rx="7" fill="#17212566"/>
+        <rect x="-12" y="-22" width="24" height="43" rx="7" fill="#fff9ed"/>
+        <path d="M-10 -15H10L8 -7H-8Z M-9 11H9L10 17H-10Z" fill="#263b42"/>
+        <rect x="-8" y="-5" width="16" height="14" rx="3" fill="#cd7756"/>
+        <path d="M-12 -6V6 M12 -6V6" stroke="#263b42" stroke-width="2"/>
+        <path d="M-9 19H-4 M4 19H9" stroke="#dc5341" stroke-width="3"/>
+      </g>
+      <g id="lights">
+        <rect width="56" height="24" rx="7" fill="#202e30" stroke="#f9f5e8" stroke-width="2"/>
+        <circle cx="12" cy="12" r="6" fill="#47645d"/><circle cx="28" cy="12" r="6" fill="#766751"/>
+        <circle cx="44" cy="12" r="6" fill="#ff6550"/>
+      </g>
+      <g id="arrows">
+        <use href="#lights"/>
+        <rect x="14" y="24" width="42" height="22" rx="5" fill="#202e30" stroke="#f9f5e8" stroke-width="2"/>
+        <path d="M25 42V29 M19 35L25 29L31 35" stroke="var(--up)" stroke-width="3" fill="none"/>
+        <path d="M37 35H50 M44 29L50 35L44 41" stroke="var(--right)" stroke-width="3" fill="none"/>
+      </g>
+    </defs>
+  </svg>
+  <main>
+    <section class="intro">
+      <div class="tag"><span></span> 日本自駕訓練場</div>
+      <h1>選擇練習關卡</h1>
+      <p>自由選擇想練習的路線。逐項查看練習結果，隨時可以重來。</p>
+    </section>
+    <nav class="route-grid" aria-label="練習關卡">
+      <a href="/play?lesson=parking">
+        <svg aria-hidden="true" viewBox="0 0 200 200" style="background:#dfe6cc">
+          <use href="#street"/>
+          <path d="M0 62H55V151H0" fill="#838b83"/>
+          <path d="M0 88H69V128H0" fill="#525f60"/>
+          <path d="M46 91V125" stroke="#fff9ea" stroke-width="4"/>
+          <path class="route" d="M37 107H58Q80 107 80 84V30 M68 42L80 30L92 42"/>
+          <use href="#car" transform="translate(22 107) rotate(90)"/>
+          <rect x="127" y="26" width="44" height="44" rx="7" fill="#3c698a" stroke="white" stroke-width="3"/>
+          <text x="149" y="59" text-anchor="middle" fill="white" font-size="31" font-weight="bold">P</text>
+        </svg>
+        <div><small>01　住宅街</small><h2>停車場出發</h2><p>停在出口，確認左右來車，找空檔左轉或右轉。</p><strong>進入練習　→</strong></div>
+      </a>
+      <a href="/play?lesson=signal">
+        <svg aria-hidden="true" viewBox="0 0 200 200" style="background:#e8dfc9">
+          <use href="#street"/><use href="#crossing"/>
+          <path class="route" d="M80 135V36 M68 48L80 36L92 48"/>
+          <use href="#car" x="80" y="168"/><use href="#lights" x="114" y="38"/>
+        </svg>
+        <div><small>02　基本號誌</small><h2>紅綠燈直行</h2><p>控制煞車距離，在白線前停穩，等綠燈再通過斑馬線。</p><strong>進入練習　→</strong></div>
+      </a>
+      <a href="/play?lesson=straight">
+        <svg aria-hidden="true" viewBox="0 0 200 200" style="background:#d2e4df;--up:#56ffbc;--right:#50615d">
+          <use href="#junction"/><path class="route" d="M80 136V25 M68 37L80 25L92 37"/>
+          <use href="#car" x="80" y="168"/><use href="#arrows" x="119" y="27"/>
+        </svg>
+        <div><small>03 A　箭頭號誌</small><h2>箭頭直行</h2><p>觀察兩排燈號，判斷紅燈亮著時，何時可以直行。</p><strong>進入練習　→</strong></div>
+      </a>
+      <a href="/play?lesson=right">
+        <svg aria-hidden="true" viewBox="0 0 200 200" style="background:#eed9cc;--up:#50615d;--right:#56ffbc">
+          <path d="M100 0V200 M0 69H200" stroke="#525f60" stroke-width="88"/>
+          <path d="M85 114V200 M115 0V25" stroke="#fff9ea" stroke-width="2" stroke-dasharray="7 4"/>
+          <path d="M115 114V200 M85 0V25" stroke="#fff9ea" stroke-width="2"/>
+          <path d="M58 117H114 M86 22H142" stroke="#fff9ea" stroke-width="4"/>
+          <path class="route" d="M70 180C70 147 100 160 100 128V91Q100 48 145 48H180 M168 36L180 48L168 60"/>
+          <use href="#car" x="70" y="176"/><use href="#arrows" x="8" y="12"/>
+        </svg>
+        <div><small>03 B　十字路口</small><h2>切道右轉</h2><p>確認右後方來車，切入右轉專用道，判讀箭頭後右轉。</p><strong>進入練習　→</strong></div>
+      </a>
+      <a href="/play?lesson=green-right">
+        <svg aria-hidden="true" viewBox="0 0 200 200" style="background:#d7e8d6">
+          <path d="M94 0V200 M0 78H200" stroke="#525f60" stroke-width="110"/>
+          <path d="M61 137V200 M127 0V20 M151 105H200 M0 50H36" stroke="#fff9ea" stroke-width="2" stroke-dasharray="7 4"/>
+          <path d="M83 137V200 M105 137V200 M0 78H36 M150 78H200" stroke="#fff9ea" stroke-width="2"/>
+          <path d="M41 137H105 M105 20H147" stroke="#fff9ea" stroke-width="4"/>
+          <path d="M163 26V131" stroke="#fff9ea" stroke-width="17" stroke-dasharray="6 5"/>
+          <path class="route" d="M72 185C72 162 94 178 94 143V93Q94 63 140 63H187 M177 53L187 63L177 73"/>
+          <use href="#car" transform="translate(72 183) scale(.74)"/>
+          <use href="#car" transform="translate(116 42) rotate(180) scale(.74)"/>
+          <use href="#car" transform="translate(138 13) rotate(180) scale(.74)"/>
+          <use href="#lights" x="9" y="11"/><circle cx="53" cy="23" r="6" fill="#774f45"/>
+          <circle cx="21" cy="23" r="6" fill="#56ffbc"/>
+          <g stroke="#172c33" stroke-width="4" stroke-linecap="round" fill="none">
+            <path d="M161 94V106L155 114 M161 106L167 114 M154 103L161 97L168 102"/>
+            <circle cx="161" cy="89" r="4" fill="#ffba6c"/>
+          </g>
+        </svg>
+        <div><small>04　時差式號誌</small><h2>圓形綠燈右轉</h2><p>對向先變紅，我方仍是圓形綠燈。確認兩條對向車道和斑馬線都已淨空再右轉。</p><strong>進入練習　→</strong></div>
+      </a>
+    </nav>
+  </main>
+  <footer><span>JAPAN DRIVE</span><span>住宅街練習 · 原創 3D 場景</span></footer>
+</body>
+</html>

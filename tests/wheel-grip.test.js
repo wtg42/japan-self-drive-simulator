@@ -87,3 +87,64 @@ test('resizing and moving the viewport preserves the wheel center as zero', () =
   driving.moveMouseDrag(drag,40+360*hub.x,{left:40,width:360},hub,50);
   close(drag.turn,0);
 });
+
+test('only the wheel disk and exposed stalk grips are interactive, including after rotation', () => {
+  const camera = new PerspectiveCamera(64,1.73,.08,410);
+  const wheel = new Group(), left = new Group(), right = new Group();
+  wheel.position.z = -.5;
+  wheel.rotation.set(1.201,1.5,0);
+  left.position.z = right.position.z = -.569;
+  left.rotation.z = -.23;
+  for (const part of [wheel,left,right]) part.updateMatrixWorld();
+  const pick = scene.cockpitPicker(camera,wheel,left,right);
+  function at(part,x,y,z) {
+    const p = part.localToWorld(new Vector3(x,y,z)).project(camera);
+    return pick((1+p.x)/2,(1-p.y)/2);
+  }
+  assert.equal(pick(.5,.5),'wheel');
+  assert.equal(at(wheel,.18,0,0),'wheel');
+  assert.equal(at(left,-.26,.021,-.004),'wiper');
+  assert.equal(at(right,.26,.021,-.004),'signal');
+  assert.equal(at(right,.09,.021,-.004),'wheel');
+  assert.equal(pick(.04,.1),null);
+  assert.equal(pick(.96,.9),null);
+});
+
+test('left button locks the initial control until release or cancellation', () => {
+  const view = new EventTarget();
+  view.getBoundingClientRect = () => ({...rect,top:0,height:500});
+  view.classList = {add(){}};
+  view.style = {};
+  let captured = false;
+  view.setPointerCapture = () => captured = true;
+  view.hasPointerCapture = () => captured;
+  view.releasePointerCapture = () => captured = false;
+  const presses = [];
+  const mouse = driving.bindCockpitMouse(view,()=>hub,
+    (x,y)=>y<.2 ? null : x<.3 ? 'wiper' : x>.7 ? 'signal' : 'wheel',key=>presses.push(key));
+  function send(type,x,y,button=0) {
+    view.dispatchEvent(Object.assign(new Event(type),{clientX:x,clientY:y,button,buttons:1,pointerId:1,pointerType:'mouse'}));
+  }
+  send('pointerdown',center,30);
+  send('pointermove',center,300);
+  send('pointerdown',center,300,2);
+  assert.equal(captured,false);
+  send('pointerdown',center,300);
+  send('pointermove',900,200);
+  assert.ok(mouse.wheel.turn<0);
+  assert.deepEqual(presses,[]);
+  send('pointercancel',900,200);
+  assert.equal(mouse.wheel,null);
+  for (const [x,dy,key] of [[200,-20,'ShiftLeft'],[200,20,'ControlLeft'],[900,-20,'ShiftRight'],[900,20,'ControlRight']]) {
+    send('pointerdown',x,300);
+    send('pointermove',center,302);
+    assert.equal(presses.includes(key),false);
+    send('pointermove',center,300+dy);
+    send('pointermove',1100-x,300-dy);
+    assert.equal(mouse.wheel,null);
+    assert.equal(presses.at(-1),key);
+    send('pointerup',center,300);
+    assert.equal(captured,false);
+  }
+  assert.equal(presses.length,4);
+});

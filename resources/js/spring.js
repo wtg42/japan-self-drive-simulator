@@ -363,7 +363,14 @@ export function positionRearCamera(camera, { x, z, heading }) {
   camera.rotation.set(-.07, heading+Math.PI, 0, 'YXZ');
 }
 
-export function rearView(scene, renderer, car) {
+export function positionRightMirror(camera, state) {
+  const {x,z,heading} = state;
+  const s = Math.sin(heading), c = Math.cos(heading);
+  camera.position.set(x+.85*c-.82*s,1.13,z-.85*s-.82*c);
+  camera.rotation.set(-.065, heading+Math.PI+.31, 0, 'YXZ');
+}
+
+export function rearView(scene, renderer, car, sideView=false) {
   const target = new THREE.WebGLRenderTarget(256, 52);
   const camera = new THREE.PerspectiveCamera(18, 256/52, .08, 140);
   const geometry = new THREE.PlaneGeometry(.229,.042);
@@ -373,6 +380,16 @@ export function rearView(scene, renderer, car) {
     new THREE.MeshBasicMaterial({ map:target.texture, color:0xd3dbd9 }));
   mirror.position.copy(car.getObjectByName('MirrorMount')?.position ?? new THREE.Vector3(0,1.514,-.618));
   car.add(mirror);
+  const rightTarget = sideView ? new THREE.WebGLRenderTarget(192,96) : null;
+  const rightCamera = new THREE.PerspectiveCamera(32,2,.08,140);
+  if (sideView) {
+    const side = new THREE.Mesh(new THREE.PlaneGeometry(.141,.069),
+      new THREE.MeshBasicMaterial({map:rightTarget.texture,color:0xe2e8ec}));
+    const coords = side.geometry.attributes.uv;
+    for (let i=0;i<coords.count;i++) coords.setX(i,1-coords.getX(i));
+    side.position.set(.849,1.133,-.814);
+    car.add(side);
+  }
   let frame = 0;
   return state => {
     // At the 30 FPS cap, refresh the small mirror at 10 Hz.
@@ -381,6 +398,11 @@ export function rearView(scene, renderer, car) {
     car.visible = false;
     renderer.setRenderTarget(target);
     renderer.render(scene,camera);
+    if (rightTarget) {
+      positionRightMirror(rightCamera,state);
+      renderer.setRenderTarget(rightTarget);
+      renderer.render(scene,rightCamera);
+    }
     renderer.setRenderTarget(null);
     car.visible = true;
   };

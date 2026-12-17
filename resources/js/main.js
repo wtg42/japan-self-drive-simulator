@@ -1,6 +1,6 @@
 import './game.css';
 import {
-  simulation, createDrive, lessonScore, mouseDragTurn, startMouseDrag, moveMouseDrag, meterWidth,
+  simulation, createDrive, lessonFromSearch, lessonPoints, lessonScore, lineDistance, mergePending, mouseDragTurn, bindCockpitMouse, moveMouseDrag, meterWidth,
   steeringMeter, stepDrive,
 } from './driving.js';
 import { createScene } from './scene.js';
@@ -10,8 +10,105 @@ const start = find('start');
 const overlay = find('overlay');
 const notice = find('notice');
 const dialog = find('help-dialog');
-const objectives = [...find('objectives').children];
-const titles = objectives.map(item => item.querySelector('h3').textContent);
+let objectives = [...find('objectives').children];
+const template = objectives[0].cloneNode(true);
+const lessonButtons = [...document.querySelectorAll('.lessons button')];
+const signalHud = find('signal-hud');
+const nextLesson = find('next-lesson');
+const parking = {
+  id:'parking',
+  heading:find('title').textContent, intro:find('title').nextElementSibling.textContent,
+  title:find('lesson-title').textContent, description:find('overlay-description').textContent,
+  items:objectives.map(item=>[item.querySelector('h3').textContent,item.querySelector('p').textContent]),
+  tip:document.querySelector('.tip strong').textContent, advice:document.querySelector('.tip p').textContent,
+};
+const signal = {
+  id:'signal',
+  heading:'紅燈停，綠燈直行',
+  intro:'沿住宅街接近斑馬線，停在白線前。等綠燈亮起，確認前方安全再直行。',
+  title:'紅綠燈・直行', description:'車頭距停止線 2 公尺內，按住 Space 停穩 1 秒。',
+  items:[
+    ['紅燈停穩','車頭停在白線前 2 公尺內，保持靜止 1 秒。'],
+    ['綠燈再越線','等綠燈亮起再通過停止線。錯過綠燈可等下一輪。'],
+    ['靠左直行','通過斑馬線，從停止線起沿左側車道直行 18 公尺。'],
+  ],
+  tip:'練習用號誌', advice:'第一次停穩後再等 4 秒才會轉綠。按住 Space 保持停車，持續按 S 會倒車。',
+};
+const arrowStraight = {
+  id:'straight', heading:'箭頭號誌・直行', title:'箭頭號誌・直行',
+  intro:'接近路口後先停穩，觀察主燈和下排箭頭，自行判斷何時能直行。',
+  description:'指定方向為直行。車頭停在白線前 2 公尺內滿 1 秒。',
+  items:[signal.items[0], ['判讀箭頭號誌','第一次越線時，號誌必須允許直行。'], signal.items[2]],
+  tip:'兩排號誌', advice:'留意上排圓燈與下排箭頭。判定以車頭首次越線為準，錯過時可等下一輪。',
+};
+const rightTurn = {
+  id:'right', title:'變換車道與箭頭右轉', heading:'從直行道切入右轉道',
+  intro:'前方 60 公尺是十字路口。注意右後方來車，選擇安全空檔切入右轉道，判讀箭頭後右轉。',
+  description:'從左側直行道出發。右 Ctrl 打右燈，按住 E 查看右後方，再找空檔切入。',
+  items:[
+    ['直行道起步','沿起始車道向前行駛。'],
+    ['預告右移','越過分道線前開啟右方向燈。'],
+    ['查看右後方','切入前按住 E，查看後視鏡及盲區。'],
+    ['安全切入右轉道','留足前後車距，避免迫使後車急煞。'],
+    ['停穩等候','在白線前 2 公尺內或停止的前車後方停穩一秒。'],
+    ['判讀右轉箭頭','在右轉道等待右箭頭亮起再越線。'],
+    ['右轉後靠左','轉入支路左側，將車身轉正。'],
+  ],
+  tip:'右後方確認', advice:'在切入前 5 秒內按住 E 至少 0.35 秒。右側有車接近時，先讓它通過再確認。',
+};
+const greenRight = {
+  id:'green-right', title:'圓形綠燈右轉', heading:'綠燈右轉，先讓誰？',
+  intro:'從路口前 60 公尺的直行道起步，切入右轉專用道。這裡是時差式路口，右轉前確認兩條對向車道及右側斑馬線。',
+  description:'打右轉燈，按住 E 查看右後方，再切入右轉道。轉向燈若已自動取消，進路口前記得再打一次。',
+  items:[
+    ...rightTurn.items.slice(0,3),
+    ['切入右轉道','越過停止線前，將車身移入右轉專用道。'],
+    ['打燈、依號誌進入並淨空路口','從右轉道打燈進入，換燈後避免阻擋橫向來車。'],
+    ['禮讓對向車','兩條對向車道都要確認，留意被前車擋住的來車。'],
+    ['禮讓行人','有人正在或準備過街時，在斑馬線前停車禮讓。'],
+    ['右轉後選定車道','在任一同向車道內轉正，避免跨線。'],
+  ],
+  tip:'時差式號誌', advice:'本關對向先轉紅，我方仍亮圓形綠燈。這段時間仍可能有車正在通過。別只看眼前的空位，確認下一輛車的距離和斑馬線兩端。紅燈時在線前等候。若已在路口內等右轉，確認安全後儘速駛離。',
+};
+const lessons = [parking, signal, arrowStraight, rightTurn, greenRight];
+const isJunction = item => item === rightTurn || item === greenRight;
+const numbers = ['01','02','03 A','03 B','04'];
+let lesson = lessons.find(item => item.id === lessonFromSearch(location.search));
+const phases = {red:'紅燈',green:'綠燈',yellow:'黃燈'};
+
+function updateSignalHud() {
+  const light = car.light;
+  const hidden = !light || mode !== 'driving';
+  if (signalHud.hidden !== hidden) signalHud.hidden = hidden;
+  if (hidden) return;
+  const distance = Math.max(0,lineDistance(car));
+  const right = light.route === 'right';
+  const route = light.route ? (right ? '任務右轉' : '任務直行') : '';
+  const arrow = light.arrow === 'straight' ? '↑' : light.arrow === 'right' ? '→' : '';
+  const glyph = car.stage < 2 ? arrow : '';
+  if (signalHud.children[1].textContent !== glyph) signalHud.children[1].textContent = glyph;
+  const detail = car.pedestrian && light.phase!=='green'
+    ? (car.stage===0 ? (light.phase==='red' ? '停止線前等候' : '可安全停車時請停車') : '注意橫向來車，安全駛離')
+    : car.junction && !car.junction.entered && car.junction.recent > 0 ? '已查看右後方'
+    : car.pedestrian && car.stage===0 ? `${car.junction.checks[3]===1 ? '確認右轉燈' : '切入右轉道'} · ${distance.toFixed(1)} m`
+    : car.pedestrian && car.stage===1 ? '禮讓對向車'
+    : car.pedestrian ? (car.junction.checks[6]===null ? '確認右側斑馬線' : '選定同向車道')
+    : car.stage === 2 && right ? '右轉 · 支路靠左'
+    : car.stage === 2 ? `直行 ${Math.floor(car.leftDistance)} / 18 m`
+    : car.stage === 1 && route ? route
+    : car.stage === 1 ? (light.phase === 'green' ? '確認後直行' : '請等綠燈')
+    : car.stopped ? '保持停車' : `距白線 ${distance.toFixed(1)} m`;
+  const passed = car.stage === 2 && !car.pedestrian;
+  const walk = light.pedestrianPhase;
+  const pedestrianLabel = walk ? ' · 行人'+({green:'綠燈',flashing:'綠燈閃爍',red:'紅燈'})[walk] : '';
+  const opposingLabel = light.opposingPhase && light.phase==='green' && light.opposingPhase!=='green'
+    ? ' · 對向'+phases[light.opposingPhase] : '';
+  const label = passed ? detail : `${phases[light.phase]}${opposingLabel}${pedestrianLabel} · ${detail}`;
+  const phase = passed ? 'passed' : light.phase;
+  if (signalHud.dataset.phase !== phase) signalHud.dataset.phase = phase;
+
+  if (signalHud.lastElementChild.textContent !== label) signalHud.lastElementChild.textContent = label;
+}
 const speed = find('speed');
 const wheelAngle = find('wheel-angle');
 const meter = find('steering-meter');
@@ -29,9 +126,8 @@ const stalkPresses = new Set();
 const keys = new Set();
 const pointers = new Map();
 const viewport = find('viewport');
-let drag = null;
 let lastTarget = 0;
-let car = simulation ? createDrive() : null;
+let car = simulation ? createDrive(Math.random, lesson.id) : null;
 let render;
 let hub = {x:.5, y:.87};
 meter.style.setProperty('--meter-width', `${meterWidth * 100}%`);
@@ -50,40 +146,47 @@ function clearControls() {
   keys.clear();
   stalkPresses.clear();
   pointers.clear();
-  releaseWheel();
+  mouse.release();
   viewport.classList.remove('hub-meter');
 }
 
-function mergePending() {
-  if (!car.mergeTraffic.size || car.crashed || car.stage === 3) return false;
-  if (car.stage === 1) return true;
-  for (const vehicle of car.mergeTraffic) {
-    if (vehicle.braking) return true;
-  }
-  return false;
-}
-
 function updateProgress() {
-  const safety = find('safety');
-  safety.classList.toggle('failed', car.collisions > 0);
-  safety.querySelector('strong').textContent = car.collisions ? '全程無碰撞・未通過' : '全程無碰撞';
+  const points = lessonPoints(car);
+  const score = lessonScore(car);
+  const missed = points.filter(p=>p===0).length;
+  const untested = points.filter(p=>p===null).length;
+  find('progress').max = points.length;
+  find('progress').setAttribute('aria-label', car.junction ? '通過項目' : '本關得分');
+  find('score-caption').textContent = car.junction ? `未過 ${missed} · 未測 ${untested}` : '每項 1 分';
+  find('progress').value = score;
+  find('progress-label').textContent = car.junction ? `通過 ${score} / ${points.length}` : `${score} / 4 分`;
   find('collision-count').textContent = `碰撞 ${car.collisions} 次`;
-  find('progress').value = car.stage;
-  find('progress-label').textContent = `${car.stage} / 3`;
-  objectives.forEach((item, index) => {
-    const pending = index === 1 && mergePending();
-    const failed = car.failed.has(index) && !pending;
-    const passed = index < car.stage && !failed && !pending;
-    item.classList.toggle('done', passed);
-    item.classList.toggle('failed', failed);
-    item.querySelector('h3').textContent = pending ? `${titles[index]}・確認車距中` : failed ? `${titles[index]}・未通過` : titles[index];
-    if (index === car.stage) item.setAttribute('aria-current', 'step');
+  [...objectives, find('safety')].forEach((item, index) => {
+    const point = points[index];
+    const pending = index === 1 && mergePending(car);
+    const safety = index === objectives.length;
+    item.classList.toggle('done', point === 1);
+    item.classList.toggle('failed', point === 0);
+    item.querySelector('.points').textContent = point !== null ? `${point} 分`
+      : pending ? '判定中' : safety ? '待結算' : '待評';
+    if (car.junction) {
+      item.querySelector('.points').textContent = point===null ? '未測' : point ? '通過' : '未通過';
+      if (!safety) item.querySelector('p').textContent = car.junction.reasons[index] || lesson.items[index][1];
+    }
+    if (safety) return;
+    const failed = point === 0;
+    const passed = point === 1;
+    const active = car.junction ? points.indexOf(null) : car.stage;
+    if (index === active && !car.crashed) item.setAttribute('aria-current', 'step');
     else item.removeAttribute('aria-current');
     item.firstElementChild.textContent = failed ? '×' : passed ? '✓' : String(index + 1);
   });
 }
 
-function showOverlay(title, description, action, kicker = '練習 01') {
+function showOverlay(title, description, action, kicker = `練習 ${numbers[lessons.indexOf(lesson)]}`) {
+  const next = lessons[lessons.indexOf(lesson)+1];
+  nextLesson.hidden = mode !== 'complete' || !next;
+  if (next) nextLesson.textContent = `下一關・${next.title} →`;
   find('overlay-title').textContent = title;
   find('overlay-description').textContent = description;
   find('overlay-kicker').lastChild.textContent = ` ${kicker}`;
@@ -98,13 +201,13 @@ function message(text) {
 
 function reset(play = false) {
   if (!render) return;
-  car = createDrive();
+  car = createDrive(Math.random, lesson.id);
   updateProgress();
   clearControls();
   notice.textContent = '';
   mode = play ? 'driving' : 'ready';
   if (play) overlay.hidden = true;
-  else showOverlay('停車場出發', '駛到停車場出口，在停止線前停穩。', '開始練習 →');
+  else showOverlay(lesson.title, lesson.description, '開始練習 →');
 }
 
 function pause() {
@@ -125,6 +228,42 @@ function begin() {
   if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
 }
 
+function selectLesson(selected) {
+  if (!render || !selected || lesson === selected) return;
+  const url = new URL(location.href);
+  url.searchParams.set('lesson', selected.id);
+  if (isJunction(lesson) || isJunction(selected)) {
+    location.assign(url);
+    return;
+  }
+  lesson = selected;
+  history.replaceState(null, '', url);
+  displayLesson();
+  reset();
+}
+
+function displayLesson() {
+  document.title = lesson.title + ' | Japan Drive';
+  const isSignal = lesson !== parking;
+  lessonButtons.forEach(button => button.setAttribute('aria-pressed', String(button.id === lesson.id)));
+  find('title').textContent = lesson.heading;
+  find('title').nextElementSibling.textContent = lesson.intro;
+  find('lesson-title').textContent = lesson.title;
+  find('safety').querySelector('strong').textContent = isSignal ? '全程無碰撞（含路緣）' : '全程無碰撞';
+  document.querySelector('.scene-chip').lastChild.textContent = isJunction(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
+  document.querySelector('.tip strong').textContent = lesson.tip;
+  document.querySelector('.tip p').textContent = lesson.advice;
+  find('objectives').replaceChildren(...lesson.items.map(()=>template.cloneNode(true)));
+  objectives = [...find('objectives').children];
+  find('objectives').classList.toggle('checklist',isJunction(lesson));
+  objectives.forEach((item,i) => {
+    item.querySelector('h3').textContent = lesson.items[i][0];
+    item.querySelector('p').textContent = lesson.items[i][1];
+  });
+}
+
+lessonButtons.forEach(button => button.addEventListener('click', () => selectLesson(lessons.find(item => item.id === button.id))));
+nextLesson.addEventListener('click', () => selectLesson(lessons[lessons.indexOf(lesson)+1]));
 start.addEventListener('click', begin);
 find('reset').addEventListener('click', () => reset());
 find('help').addEventListener('click', () => {
@@ -169,47 +308,22 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause();
 });
 
-function releaseWheel() {
-  if (!drag) return;
-  const { id } = drag;
-  drag = null;
-  if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
-}
+const mouse = bindCockpitMouse(viewport, () => hub,
+  (x,y) => mode === 'driving' ? render.pickControl(x,y) : null,
+  key => stalkPresses.add(key));
 
 new ResizeObserver(() => {
-  if (!drag) return;
-  moveMouseDrag(drag, drag.clientX, viewport.getBoundingClientRect(), hub);
+  const drag = mouse.wheel;
+  if (drag) moveMouseDrag(drag, drag.clientX, viewport.getBoundingClientRect(), hub);
 }).observe(viewport);
-
-viewport.addEventListener('pointerdown', (event) => {
-  if (mode !== 'driving' || event.pointerType !== 'mouse' || event.button !== 0) return;
-  event.preventDefault();
-  viewport.setPointerCapture(event.pointerId);
-  drag = startMouseDrag(event.clientX, viewport.getBoundingClientRect(), hub);
-  drag.id = event.pointerId;
-  viewport.classList.add('hub-meter');
-});
-
-viewport.addEventListener('pointermove', (event) => {
-  if (mode === 'driving' && event.pointerType === 'mouse') viewport.classList.add('hub-meter');
-  if (event.pointerId !== drag?.id) return;
-  if (!(event.buttons & 1)) return releaseWheel();
-  const rect = viewport.getBoundingClientRect();
-  moveMouseDrag(drag, event.clientX, rect, hub);
-});
-
-for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  viewport.addEventListener(name, (event) => {
-    if (event.pointerId === drag?.id) releaseWheel();
-  });
-}
 
 for (const button of find('touch-controls').querySelectorAll('button')) {
   button.addEventListener('pointerdown', (event) => {
     if (mode !== 'driving') return;
     event.preventDefault();
     button.setPointerCapture(event.pointerId);
-    pointers.set(event.pointerId, button.dataset.control);
+    if (button.dataset.control==='ControlRight') stalkPresses.add('ControlRight');
+    else pointers.set(event.pointerId, button.dataset.control);
   });
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     button.addEventListener(name, (event) => pointers.delete(event.pointerId));
@@ -219,6 +333,7 @@ for (const button of find('touch-controls').querySelectorAll('button')) {
 function frame(time) {
   const dt = Math.min((time - lastTime) / 1000, 0.05);
   lastTime = time;
+  const drag = mouse.wheel;
   let glance = 0;
   let steeringKeys = 0;
   if (mode === 'driving') {
@@ -231,7 +346,8 @@ function frame(time) {
     if (steeringKeys && !drag) viewport.classList.remove('hub-meter');
     glance = Number(Boolean(input.lookLeft)) - Number(Boolean(input.lookRight));
     const stage = car.stage;
-    const pending = mergePending();
+    const pending = mergePending(car);
+    const checks = car.junction?.checks.indexOf(null);
     const failures = car.failed.size;
     const collisions = car.collisions;
     const lookedLeft = car.lookedLeft;
@@ -243,24 +359,39 @@ function frame(time) {
       else if (car.lookedLeft) message('已看左，接著看右。');
       else message('已看右，接著看左。');
     }
-    if (pending !== mergePending() || car.stage !== stage || car.failed.size !== failures || car.collisions !== collisions) updateProgress();
-    if (car.crashed) {
+    if (checks !== car.junction?.checks.indexOf(null) || pending !== mergePending(car) || car.stage !== stage || car.failed.size !== failures || car.collisions !== collisions) updateProgress();
+    if (car.junction && (car.crashed || car.stage===3)) {
+      clearControls();
+      mode = car.crashed ? 'crashed' : 'complete';
+      notice.textContent = '';
+      updateProgress();
+      const points = lessonPoints(car);
+      const missed = [...lesson.items.map(([title])=>title),'全程無碰撞'].filter((_,i)=>points[i]===0);
+      const untested = points.filter(p=>p===null).length;
+      const summary = missed.length ? `未通過「${missed.join('」、「')}」。` : '全部項目通過。';
+      if (car.junction.blocked) {
+        showOverlay('阻擋橫向來車，未通過', car.junction.reasons[4], '再練習一次 →','路口未淨空');
+      } else showOverlay(car.junction.pedestrianHit ? '與行人碰撞' : car.crashed ? '碰撞，練習結束' : '練習結果', summary, '再練習一次 →',
+        `通過 ${lessonScore(car)} 項 · 未通過 ${missed.length} 項 · 未測 ${untested} 項`);
+    } else if (car.crashed) {
       clearControls();
       mode = 'crashed';
       notice.textContent = '';
-      showOverlay('發生碰撞', '與道路車輛相撞，本次練習已結束。', '重新練習 →', '練習失敗');
+      showOverlay('發生碰撞', '與道路車輛相撞，本次練習已結束。', '重新練習 →', `練習失敗 · ${lessonScore(car)} / 4 分`);
     } else if (car.stage === 3) {
       clearControls();
       mode = 'complete';
       notice.textContent = '';
-      const missed = titles.filter((_, index) => car.failed.has(index));
+      const missed = lesson.items.map(([title]) => title).filter((_, index) => car.failed.has(index));
       if (car.collisions) missed.push(`全程無碰撞（碰撞 ${car.collisions} 次）`);
       const summary = missed.length
         ? `需再練習的項目為「${missed.join('」、「')}」。`
-        : '已從停車場安全駛入雙向街道，並沿左側車道前進。';
-      showOverlay(`${car.turn === 'right' ? '右' : '左'}轉練習完成`, summary, '再練習一次 →', `${lessonScore(car)} / 4 通過`);
+        : car.light?.route ? '已正確判讀箭頭號誌，沿指定方向靠左通過路口。'
+        : car.light ? '已在紅燈前停穩，等綠燈通過斑馬線並靠左直行。' : '已從停車場安全駛入雙向街道，並沿左側車道前進。';
+      showOverlay(car.light ? '紅綠燈練習完成' : `${car.turn === 'right' ? '右' : '左'}轉練習完成`, summary, '再練習一次 →', `${lessonScore(car)} / 4 分`);
     }
   }
+  updateSignalHud();
   if (time > hideNotice && notice.textContent) notice.textContent = '';
   const reading = String(Math.round(Math.abs(car.speed) * 3.6)).padStart(2, '0');
   if (reading !== lastSpeed) {
@@ -270,7 +401,7 @@ function frame(time) {
   const degrees = Math.round(car.steering);
   const direction = degrees > 0 ? '左' : '右';
   const angle = degrees ? `${direction} ${Math.abs(degrees)}°` : '正中 0°';
-  const bar = steeringMeter(car, drag, mode === 'driving' ? steeringKeys : 0);
+  const bar = steeringMeter(car, mouse.wheel, mode === 'driving' ? steeringKeys : 0);
   if (wheelAngle.textContent !== angle) {
     wheelAngle.textContent = angle;
     meter.style.setProperty('--wheel-position', `${50 - 50 * bar.angle}%`);
@@ -302,7 +433,11 @@ function frame(time) {
 
 try {
   if (!simulation) throw new Error('Wasm simulation unavailable');
-  render = await createScene(find('scene'));
+  displayLesson();
+  showOverlay(lesson.title, lesson.description, '載入街景…');
+  updateProgress();
+  render = await createScene(find('scene'), Boolean(car.junction), lesson === greenRight);
+  lessonButtons.forEach(button => { button.disabled = false; });
   start.disabled = false;
   start.textContent = '開始練習 →';
   requestAnimationFrame((time) => {

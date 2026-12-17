@@ -1,4 +1,4 @@
-"""Build editable Blender scenes and export the game's two GLB files."""
+"""Build editable Blender scenes and export the game's GLB files."""
 from argparse import ArgumentParser
 from json import loads
 from math import exp, cos, pi, sin, sqrt, tau
@@ -114,7 +114,7 @@ def tiled_roof(x, h, z, a, b, tile):
     detail("Eaves",(x,h-.085,z),(2*a,.14,2*b),"#493930")
 
 
-def house(x, z, w, d, floors, wall, tile):
+def house(x, z, w, d, floors, wall, tile, detailed=True):
     h = floors * 2.55 + 0.28
     sign = 1 if x < 0 else -1
     face = x + sign*w/2
@@ -126,7 +126,7 @@ def house(x, z, w, d, floors, wall, tile):
     detail("Plaster",(x,h/2,z),(w,h,d),wall,"Stucco "+wall)
     # Long eaves parallel to the road with a raised ridge.
     a,b = w/2+0.64,d/2+0.46
-    if abs(z-8) < 42:
+    if detailed and abs(z-8) < 42:
         tiled_roof(x,h,z,a,b,tile)
     else:
         points = [(x+dx,h+dy,z+dz) for dx,dy,dz in
@@ -276,6 +276,89 @@ def export(name):
         export_apply=name == "kei-car",
         export_vertex_color="ACTIVE" if name == "kei-car" else "MATERIAL",
     )
+
+
+def junction(multilane=False):
+    """The staggered multilane junction has a turn pocket only on the long-green side."""
+    extra = 3 if multilane else 0
+    RANDOM.seed(83)
+    leaves.seed(27)
+    detail("Ground", (0,-.24,0), (500,.42,500), "#829356", "Grass")
+    detail("Main street", (0,-.08,0), (9+2*extra,.16,240), "#686971","Asphalt")
+    white = "#f5f2dd"
+    for sign in (-1,1):
+        detail("Cross street",(sign*(43.5+extra),-.08,0),(78,.16,6+2*extra),"#686971","Asphalt")
+        for side in (-1,1):
+            detail("Footway",(sign*(5.24+extra),.02,side*(61.65+extra)),(1.48,.13,116.7),"#adaca1")
+            detail("Sidewalk",(sign*(43.5+extra),.02,side*(3.72+extra)),(78,.13,1.44),"#adaca1")
+            detail("Shoulder",(sign*(4.38+extra),.011,side*(62+extra)),(.08,.018,115),white)
+            detail("Shoulder",(sign*(44+extra),.011,side*(2.86+extra)),(77,.018,.08),white)
+            for k in range(9):
+                z = side*(12+extra+12*k)
+                before = set(bpy.context.scene.objects)
+                house(sign*(7.4+RANDOM.random()*.6),z,5.1,7.4,1+(k+int(sign>0))%2,
+                      ["#f0e4cb","#b2aba2","#c5c8b6"][k%3],"#515860",detailed=k==0)
+                for obj in set(bpy.context.scene.objects)-before:
+                    obj.location.x += sign*(3.05+extra)
+                tree(sign*(6.15+extra),z+side*5, k in (0,2,5))
+            for k in range(5):
+                # Rotate a row of houses and their gardens toward the cross street.
+                before = set(bpy.context.scene.objects)
+                house(side*7.45,sign*(17+extra+12*k),5.2,7.4,2,"#e6d9c1","#524943",detailed=False)
+                for obj in set(bpy.context.scene.objects)-before:
+                    x,y = obj.location.x,obj.location.y
+                    obj.location.x, obj.location.y = -y, x+side*(1.6+extra)
+                    obj.rotation_euler.z += pi/2
+                tree(sign*(23+extra+12*k),side*(5.25+extra),k%2==0)
+            for k in range(5):
+                z=side*(8+extra+23*k)
+                detail("Utility pole",(sign*(5.66+extra),3.4,z),(.19,6.8,.19),"#746f64")
+                detail("Crossarm",(sign*(5.66+extra),6.48,z),(1.38,.12,.14),"#69665d")
+                for dx in (-.5,0,.5):
+                    detail("Wire",(sign*(5.66+extra)+dx,6.56,z+side*11.5),(.027,.027,23),"#444544")
+        short_green = multilane and sign < 0
+        stop_x = 4.5 if short_green else -sign*(1.5+extra/2)
+        detail("Stop line",(stop_x,.015,sign*(7.86+extra)),(5.78 if short_green else 5.78+extra,.025,.28),white)
+        detail("Side stop",(sign*(9.8+extra),.015,sign*(1.5+extra/2)),(.27,.025,2.72+extra),white)
+        for k in range(11+8*multilane):
+            detail("Walk stripe",((k-5-4*multilane)*.79,.012,sign*(5.52+extra)),(.42,.02,2.35),white)
+        for k in range(7+8*multilane):
+            detail("Side stripe",(sign*(7.43+extra),.012,(k-3-4*multilane)*.79),(2.35,.02,.42),white)
+        detail("Center line",(sign*1.5,.014,sign*(63+extra)),(.11,.018,110),"#eca84d")
+        if short_green:
+            detail("Buffer edge",(1.5,.014,-65.5),(.1,.018,109),white)
+            for z in range(-13,-119,-3):
+                mesh("Buffer stripe", [(-1.45,.023,z-1),(1.45,.023,z+.75),
+                                       (1.45,.023,z+1),(-1.45,.023,z-.75)], [(0,3,2,1)], white)
+        else:
+            detail("Turn pocket",(-sign*1.5,.014,sign*(13+extra)),(.1,.018,10),white)
+            for k in range(17):
+                detail("Lane divider",(-sign*1.5,.012,sign*(21+extra+6*k)),(.11,.02,3),white)
+        for k in range(12):
+            detail("Side divider",(sign*(11+extra+6*k),.012,0),(3,.02,.10),white)
+        if multilane:
+            for k in range(18):
+                detail("Through divider",(sign*4.5,.012,14+6*k),(.11,.02,3),white)
+                detail("Through divider",(sign*4.5,.012,-14-6*k),(.11,.02,3),white)
+            for k in range(12):
+                for side in (-1,1):
+                    detail("Exit divider",(sign*(15+6*k),.012,side*3),(3,.02,.10),white)
+        for d in (13,29,48,65,86):
+            d += extra
+            for lane in range(3 if multilane else 2):
+                if short_green and lane == 0:
+                    continue
+                turn = lane == 0
+                x = -sign*3*lane
+                detail("Arrow stem",(x,.014,sign*(d+.6)),(.19,.02,2.4),white)
+                if turn:
+                    detail("Arrow elbow",(sign*.28,.014,sign*(d-.52)),(.72,.02,.2),white)
+                    points=[(1.15,-.52),(.34,-.05),(.49,-.52),(.34,-.99)]
+                else:
+                    points=[(0,-1.97),(.55,-.52),(0,-.82),(-.55,-.52)]
+                mesh("Direction",[(x+sign*a,.027,sign*(d+b)) for a,b in points],
+                     [(0,1,2),(0,2,3),(2,1,0),(3,2,0)],white)
+    export("multilane" if multilane else "junction")
 
 
 def neighborhood():
@@ -665,9 +748,26 @@ def car():
             x = side * (body_width(z) + 0.001)
             dark_part("Door handle recess", (x, 1.044, z), (0.033, 0.052, 0.155))
             painted("Door handle", (x + side * 0.017, 1.050, z), (0.032, 0.025, 0.132))
-        dark_part("Mirror stalk", (side * 0.738, 1.169, divider+.042), (0.162, 0.055, 0.096), 0.026)
-        painted("Side mirror housing", (side * 0.848, 1.203, divider+.042), (0.187, 0.107, 0.123), 0.045)
-        block("Side mirror glass", (side * 0.849, 1.203, divider+.108), (0.142, 0.069, 0.011), "#83969b", "Mirror inserts", 0.005)
+        # Taper the back away from the driver's sightline on both sides.
+        rings = []
+        for depth, width, height, radius in (
+            (.078,.068,.029,.013), (.081,.103,.048,.017),
+            (.089,.132,.064,.015), (.101,.150,.076,.010),
+            (.108,.154,.080,.008), (.112,.152,.078,.007),
+        ):
+            ring = []
+            for corner, (sx, sy) in enumerate(((1,1),(-1,1),(-1,-1),(1,-1))):
+                for step in range(5):
+                    angle = (corner+step/4)*pi/2
+                    ring.append((side*(.849+.55*(.112-depth))+sx*(width/2-radius)+radius*cos(angle),
+                                 1.203+sy*(height/2-radius)+radius*sin(angle), divider+depth))
+            rings.append(ring)
+        loft("Side mirror housing", rings, dark, "Molded graphite")
+        trim("Mirror stalk", [(side*.722,1.134,divider+.070),
+                              (side*.758,1.15,divider+.076),
+                              (side*.805,1.184,divider+.096)], .012, dark, "Molded graphite")
+        block("Side mirror glass", (side*.849,1.203,divider+.112), (.142,.069,.003),
+              "#83969b", "Mirror inserts", .001)
 
     def window(name, corners, opacity=0.24):
         trim(f"{name} weather seal", corners, 0.015, dark, "Molded graphite", loop=True)
@@ -827,7 +927,7 @@ def car():
     dark_part("Cabin floor",(0,.745,.275),(1.39,.08,2.44),.018)
     for side in (-1,1):
         dark_part("Door lining",(side*.695,.941,.114),(.083,.386,2.758),.016)
-        dark_part("Mirror base",(side*.723,1.121,divider+.042),(.075,.137,.111),.019)
+        dark_part("Mirror base",(side*.723,1.105,divider+.070),(.046,.085,.049),.014)
         dark_part("Seat pedestal",(side*.348,.824,seat_z),(.435,.111,.393),.018)
         dark_part("Lower sill",(side*.718,.287,.03),(.058,.045,1.854),.014)
         for axle in axles:
@@ -864,10 +964,10 @@ def car():
     for side in (-1,1):
         block("Rear headrest",(side*.35,1.364,1.02),(.267,.164,.122),"#454946","Woven seat cloth",.042)
     steering_wheel(steering_z)
-    dark_part("Interior rear-view mirror", (0,1.49,mirror_z), (0.263,0.064,0.034), 0.020)
+    dark_part("Interior rear-view mirror", (0,1.49,mirror_z+.0075), (0.246,0.054,0.019), 0.008)
     block("Rear-view mirror insert", (0,1.49,mirror_z+.019), (0.235,0.044,0.007), "#79888a", "Mirror inserts", 0.004)
-    trim("Interior mirror stalk", [(0,1.604,mirror_z-.047),(0,1.511,mirror_z-.011)],
-         0.010, dark, "Molded graphite")
+    trim("Interior mirror stalk", [(0,1.604,mirror_z-.047),(0,1.506,mirror_z+.004)],
+         0.007, dark, "Molded graphite")
 
     set_finish("Champagne pearl paint", roughness=0.30, metallic=0.20, coat=0.54)
     set_finish("Warm ivory roof paint", roughness=0.32, metallic=0.13, coat=0.43)
@@ -889,7 +989,7 @@ def car():
 
 
 if __name__ == "__main__":
-    generators = {"neighborhood": neighborhood, "kei-car": car}
+    generators = {"neighborhood": neighborhood, "kei-car": car, "junction": junction, "multilane": lambda: junction(True)}
     parser = ArgumentParser()
     parser.add_argument("asset", choices=generators, nargs="?")
     args = parser.parse_args(argv[argv.index("--") + 1:] if "--" in argv else [])

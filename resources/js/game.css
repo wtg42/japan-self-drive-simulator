@@ -58,8 +58,8 @@ kbd{display:inline-flex;justify-content:center;align-items:center;min-width:23px
 .lesson{padding:19px 18px}
 .lesson-label{font-size:11px;color:var(--accent);font-weight:800;letter-spacing:.12em}
 .lesson h2{font-size:25px;line-height:1.2;margin:6px 0 19px;letter-spacing:-.03em}
-.progress-text{display:flex;justify-content:space-between;color:#5a6056;font-size:12px;margin-bottom:6px}
-.progress-text strong{color:var(--ink);font-variant-numeric:tabular-nums}
+.progress-text{display:flex;align-items:center;justify-content:space-between;color:#5a6056;font-size:12px;margin-bottom:6px}
+.progress-text strong{font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums}
 progress{width:100%;height:6px;display:block;appearance:none;border:0;border-radius:10px;background:#ece8de;overflow:hidden;accent-color:var(--accent)}
 progress::-webkit-progress-bar{background:#ece8de}
 progress::-webkit-progress-value{background:var(--accent)}
@@ -70,6 +70,12 @@ progress::-moz-progress-bar{background:var(--accent)}
 .step{border-radius:50%;width:22px;height:22px;flex:none;display:grid;place-items:center;background:#edeae0;color:#5e6059;font-size:10px;font-weight:800}
 [aria-current]>.step{background:#b74233;color:#fff}
 .done>.step{background:#dce9db;color:#34593a}
+.objectives li>div{flex:1;display:grid;grid-template-columns:1fr auto;gap:3px 6px;align-items:start}
+.objectives p{grid-column:1/-1}
+.points{padding:3px 6px;border-radius:5px;font-size:11px;font-weight:700;line-height:1.3;white-space:nowrap;color:#62675e;background:#edeae0}
+.done .points{background:#dce9db;color:#34593a}
+.failed .points{background:#f6dcd6;color:#962f22}
+#collision-count{display:block;margin-top:3px;font-size:11px;color:#62675e}
 .objectives h3{font-size:13px;margin:1px 0 4px}
 .objectives p,.tip p{color:#62675e;font-size:11px;line-height:1.6}
 .tip{padding:13px;display:flex;gap:9px;background:#efefe5;border:1px solid #e3e4d6;border-radius:11px}
@@ -92,7 +98,7 @@ dialog dd{margin:0}
 .objectives .failed .step { background: #f6dcd6; color: #962f22; }
 .overlay-card > #overlay-description { max-width: 28em; line-height: 1.6; }
 
-.viewport:has(.overlay[hidden]) { cursor: ew-resize; user-select: none; }
+.viewport:has(.overlay[hidden]) { user-select: none; }
 /* The track midpoint, rather than the readout, sits on the projected hub. */
 .viewport.hub-meter .steering-meter {
   inset: clamp(8px, var(--hub-y, 87%), calc(100% - 36px)) auto auto var(--hub-x, 50%);
@@ -120,5 +126,47 @@ dialog dd{margin:0}
   h1 { font-size: 32px; margin-block: 5px; }
   .viewport { max-height: calc(100dvh - 240px); }
 }
-.safety{display:flex;justify-content:space-between;gap:6px;border-top:1px solid #e5e1d7;margin-top:10px;padding:12px 7px 0;color:#34593a;font-size:12px;font-variant-numeric:tabular-nums}
+.safety{display:flex;align-items:center;justify-content:space-between;gap:6px;border-top:1px solid #e5e1d7;margin-top:10px;padding:12px 7px 0;color:var(--ink);font-size:12px;font-variant-numeric:tabular-nums}
 .safety.failed{color:#962f22}
+
+.lessons{display:flex;gap:6px;flex-wrap:wrap}
+.lessons button{padding:7px 12px;font-size:13px;font-weight:700;color:#50594d;border-radius:7px;background:#fffdf8;border:1px solid var(--border)}
+.lessons button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+.lessons button:hover{border-color:var(--accent)}
+#signal-hud:not([hidden]){position:absolute;right:12px;top:50px;display:flex;align-items:center;gap:8px;padding:8px 11px;color:white;background:#18211ee8;border-radius:8px;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;pointer-events:none}
+#signal-hud[data-phase=passed] i{display:none}
+#signal-hud i{width:11px;height:11px;border-radius:50%;background:#ff5845}
+#signal-hud[data-phase=green] i{background:#28edac}
+#signal-hud[data-phase=yellow] i{background:#ffca36}
+#next-lesson{margin-top:4px}
+@media(max-width:1100px){#signal-hud:not([hidden]){top:46px;bottom:auto;right:6px;font-size:11px;padding:5px 7px}}
+
+.viewport:has(#signal-hud:not([hidden])) .notice{top:94px}
+#signal-hud b{color:#45ffad;font-size:24px;line-height:1}
+#signal-hud b:empty{display:none}
+#signal-hud[data-phase=red] b:not(:empty){background:#0b1516;border-radius:4px;padding:0 4px 3px}
+
+.game-actions,.back-link{display:flex;align-items:center}
+.game-actions{gap:16px}
+.back-link{color:var(--ink);font-size:14px;font-weight:700;text-decoration:none;padding-block:8px}
+.back-link:hover{color:var(--accent)}
+.menu main,.menu footer,.menu .top-inner{max-width:1200px}
+.menu-note{color:var(--muted);font-size:13px;font-weight:650}
+.route-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.route-grid a{display:grid;grid-template-columns:39% 1fr;align-items:stretch;color:inherit;text-decoration:none;overflow:hidden;border:1px solid var(--border);border-radius:16px;background:#fffdf8;transition:border-color .15s,box-shadow .15s}
+.route-grid a:hover,.route-grid a:focus-visible{border-color:var(--accent);box-shadow:0 6px 25px #573b2612}
+.route-grid svg{width:100%;height:100%;min-height:175px;display:block}
+.route{fill:none;stroke:#ffba6c;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.route-grid a>div{display:flex;flex-direction:column;padding:clamp(16px,2vw,27px)}
+.route-grid small,.route-grid strong{font-size:13px;color:var(--accent);font-weight:750}
+.route-grid h2{font-size:clamp(20px,2vw,26px);margin:7px 0}
+.route-grid p{color:var(--muted);font-size:14px;line-height:1.65;margin-bottom:18px}
+.route-grid strong{margin-top:auto}
+@media(max-width:880px){.route-grid{grid-template-columns:1fr;gap:13px}.route-grid a{grid-template-columns:min(36%,210px) 1fr}.route-grid svg{min-height:0}.route-grid p{font-size:13px;margin-bottom:12px}}
+@media(max-width:440px){.game-actions{gap:9px}.game-actions .help{padding:7px}.game-actions .help span{display:none}.brand{font-size:14px;gap:6px}.menu-note{font-size:11px}.route-grid a>div{padding:14px}}
+
+.checklist{gap:3px;margin-top:9px}
+.checklist li{padding:6px}
+.checklist li:not([aria-current]):not(.failed) p{display:none}
+.checklist .failed p{color:#962f22}
+@media(pointer:coarse){.touch-controls{flex-wrap:wrap}.touch-controls button{min-width:40px}}

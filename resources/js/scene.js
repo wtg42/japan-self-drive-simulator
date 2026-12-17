@@ -1,7 +1,9 @@
 import { captureStreet, fasciaVents, instrumentPanel, loadDaylight, loadSurfaces, rearView, springScene } from './spring.js';
 import * as THREE from 'three';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { road, parkedVehicles } from './driving.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { road, parkedVehicles, signalLine, arrowLine, branchZ } from './driving.js';
 
 function surfaceLabel(text, { width = 256, height = 128, color = '#fff8e3', font = 82 } = {}) {
   const canvas = Object.assign(document.createElement('canvas'), { width, height });
@@ -14,6 +16,182 @@ function surfaceLabel(text, { width = 256, height = 128, color = '#fff8e3', font
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+}
+
+// Opposite corners of the zebra crossing, facing pedestrians approaching from each side.
+function pedestrianSignals(group, shell, metal) {
+  const lamps = [];
+  for (const side of [1,-1]) {
+    const post = new THREE.Group();
+    post.position.set(10.43+side*1.45,0,-11-side*6.7);
+    if (side<0) post.rotation.y=Math.PI;
+    group.add(post);
+    function panel(geometry,material,y,z) {
+      const model=new THREE.Mesh(geometry,material);
+      model.position.set(0,y,z);
+      post.add(model);
+      return model;
+    }
+    panel(new THREE.CylinderGeometry(.055,.073,3.15,12),metal,1.58,0);
+    panel(new RoundedBoxGeometry(.42,.82,.22,2,.045),shell,2.7,.08);
+    for (const stop of [true,false]) {
+      const shape=new THREE.Shape();
+      const points=stop
+        ? [[-2,0],[-2,-6],[-4,-6],[-4,1],[-3,2],[3,2],[4,1],[4,-6],[2,-6],[2,0],[2,-12],[.5,-12],[0,-5],[-.5,-12],[-2,-12]]
+        : [[-2,2],[1,2],[4,-1],[7,0],[7,-2],[4,-3],[1,-2],[1,-4],[6,-11],[4,-12],[0,-7],[-5,-12],[-7,-11],[-2,-4],[-2,0],[-5,-1],[-6,-4],[-8,-4],[-7,0]];
+      shape.moveTo(...points[0]);
+      for(const [x,y] of points.slice(1)) shape.lineTo(x,y);
+      shape.closePath();
+      const head=new THREE.Shape();
+      head.absarc(0,5,2.35,0,2*Math.PI);
+      const geometry=new THREE.ShapeGeometry([shape,head]);
+      geometry.scale(.015,.015,1);
+      const lamp=panel(geometry,new THREE.MeshBasicMaterial({
+        color:stop ? 0xff3426 : 0x00ffad,toneMapped:false,side:THREE.DoubleSide,
+      }),stop ? 2.93 : 2.54,.194);
+      lamp.name=stop ? 'pedestrian-red' : 'pedestrian-green';
+      lamps.push({lamp,stop});
+    }
+  }
+  return light=>{
+    const phase=light.pedestrianPhase;
+    for(const {lamp,stop} of lamps) {
+      lamp.visible=stop ? phase==='red' : phase==='green' || (phase==='flashing' && light.elapsed%1<.5);
+    }
+  };
+}
+
+// Local z = 0 is the same stop line used by the lesson's front-bumper check.
+export function signalCrossing(asphalt, wide=false, multilane=false, opposing=false) {
+  const group = new THREE.Group();
+  group.position.z = signalLine;
+  const metal = new THREE.MeshStandardMaterial({color:0x778284, roughness:.67});
+  const shell = new THREE.MeshStandardMaterial({color:0x243137, roughness:.74});
+  const paint = new THREE.MeshStandardMaterial({color:0xf9f5e5});
+  function part(geometry, material, x, y, z) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x,y,z);
+    group.add(mesh);
+    return mesh;
+  }
+  if (multilane && !opposing) {
+    // Trace the right edge of the pocket up to the exit centre line.
+    const path = new THREE.CubicBezierCurve3(
+      new THREE.Vector3(1.5,.024,-4.1), new THREE.Vector3(1.5,.024,-9.5),
+      new THREE.Vector3(3.3,.024,-11), new THREE.Vector3(8.85,.024,-11));
+    const guide = new THREE.InstancedMesh(new THREE.BoxGeometry(.14,.008,.85),paint,8);
+    guide.name='right-turn-guide';
+    const dash = new THREE.Object3D();
+    for(let i=0;i<guide.count;i++){
+      const t=(i+.5)/guide.count;
+      path.getPointAt(t,dash.position);
+      const tangent=path.getTangentAt(t);
+      dash.rotation.y=Math.atan2(tangent.x,tangent.z);
+      dash.updateMatrix();
+      guide.setMatrixAt(i,dash.matrix);
+    }
+    group.add(guide);
+  }
+  const updatePedestrians = multilane ? pedestrianSignals(group,shell,metal) : null;
+  const pole = multilane ? -7.86 : wide ? -4.86 : -road.laneWidth - .22;
+  const center = wide ? -.45 : -road.laneWidth/2;
+  if (!wide) {
+    part(new THREE.BoxGeometry(road.laneWidth-.22,.012,.26),paint,center,.022,-.13);
+    const stripes = new THREE.InstancedMesh(new THREE.BoxGeometry(.37,.012,2.65),paint,6);
+    for (let i=0;i<6;i++) stripes.setMatrixAt(i,new THREE.Matrix4().makeTranslation((i-2.5)*.76,.024,-3));
+    group.add(stripes);
+  }
+  // Mount beyond the crossing to keep the lamps visible through the windshield at the line.
+  const z = multilane ? -22 : wide ? -16 : -11;
+  part(new THREE.CylinderGeometry(.074,.098,4.4,16),metal,pole,2.2,z);
+  part(new THREE.CylinderGeometry(.13,.14,.46,16),shell,pole,.26,z);
+  part(new THREE.CylinderGeometry(.052,.052,center-pole+.7,12),metal,(pole+center+.7)/2,3.78,z).rotation.z=Math.PI/2;
+  part(new RoundedBoxGeometry(1.65,.64,.22,3,.1),shell,center,3.78,z+.16);
+  if (multilane) {
+    const plaque = part(new RoundedBoxGeometry(1.48,.48,.06,2,.035),
+      new THREE.MeshBasicMaterial({color:0xfffdf4}),center,3.2,z+.16);
+    plaque.name='staggered-sign';
+    if (typeof document!=='undefined') {
+      part(new THREE.PlaneGeometry(1.4,.45),surfaceLabel('時差式',
+        {width:384,height:128,font:106,color:'#19232a'}),center,3.2,z+.195);
+      if (opposing) {
+        part(new THREE.BoxGeometry(1.3,.4,.06),plaque.material,pole,2.65,z+.12);
+        part(new THREE.PlaneGeometry(1.25,.38),surfaceLabel('右折禁止',
+          {width:400,height:128,font:94,color:'#be2525'}),pole,2.65,z+.155);
+      }
+    }
+  }
+  const colors = {green:0x00ffad, yellow:0xffc126, red:0xff3022};
+  const crossLenses=[];
+  if (multilane) {
+    // West-facing head, opposite approach supplied by the mirrored crossing.
+    part(new THREE.CylinderGeometry(.07,.09,4.4,12),metal,13.5,2.2,-17.7);
+    part(new THREE.CylinderGeometry(.055,.055,4.4,12),metal,13.5,3.78,-15.5).rotation.x=Math.PI/2;
+    part(new RoundedBoxGeometry(.22,.64,1.65,3,.1),shell,13.35,3.78,-14);
+    Object.entries(colors).forEach(([phase,color],i)=>{
+      const lamp=part(new THREE.CircleGeometry(.20,24),
+        new THREE.MeshBasicMaterial({color,toneMapped:false}),13.23,3.78,-14+(i-1)*.52);
+      lamp.rotation.y=-Math.PI/2;
+      lamp.name='cross-'+phase;
+      crossLenses.push({phase,lamp});
+    });
+  }
+  const lenses = Object.keys(colors).map((phase,i)=>{
+    const x = center+(i-1)*.52;
+    const hood = part(new THREE.CylinderGeometry(.225,.236,.22,24,1,true),
+      shell,x,3.78,z+.35);
+    hood.rotation.x = Math.PI/2;
+    const lens = new THREE.MeshBasicMaterial({toneMapped:false});
+    part(new THREE.CircleGeometry(.20,32),lens,x,3.78,z+.325).name = phase;
+    return {phase,lens};
+  });
+  const board = new THREE.Group();
+  board.name = 'arrow-board';
+  group.add(board);
+  board.add(part(new RoundedBoxGeometry(1.54,.71,.22,3,.085),shell,center,3.07,z+.16));
+  const shape = new THREE.Shape();
+  shape.moveTo(-.05,-.2);
+  for (const [x,y] of [[.05,-.2],[.05,.02],[.14,-.06],[.21,.015],[0,.22],[-.21,.015],[-.14,-.06],[-.05,.02]]) shape.lineTo(x,y);
+  shape.closePath();
+  const glyph = new THREE.ShapeGeometry(shape);
+  const led = new THREE.MeshBasicMaterial({color:colors.green,toneMapped:false});
+  const arrows = ['straight','right'].map((name,i)=>{
+    const x = center + (i-.5)*.69;
+    const socket = part(new THREE.CircleGeometry(.29,32),new THREE.MeshBasicMaterial({color:0x091114}),x,3.07,z+.28);
+    const arrow = part(glyph,led,x,3.07,z+.29);
+    arrow.rotation.z = -i*Math.PI/2;
+    arrow.name = name;
+    board.add(socket,arrow);
+    return arrow;
+  });
+  const branch = new THREE.Group();
+  group.add(branch);
+  const offset = branchZ-arrowLine;
+  const pavement = new THREE.BoxGeometry(10,.08,2*road.laneWidth);
+  const uv = pavement.attributes.uv;
+  for(let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*2.5,uv.getY(i)*1.2);
+  const surface = part(pavement,asphalt ?? new THREE.MeshStandardMaterial({color:0x686971}),6.98,.034,offset);
+  surface.receiveShadow = true;
+  branch.add(surface);
+  for(const side of [-1,1]) {
+    branch.add(part(new THREE.BoxGeometry(9.6,.012,.09),paint,7.2,.079,offset+side*(road.laneWidth-.13)));
+  }
+  for(const x of [4.2,8.8]) branch.add(part(new THREE.BoxGeometry(2.1,.012,.09),paint,x,.079,offset));
+  branch.add(part(new THREE.BoxGeometry(.23,.012,2.14),paint,3.1,.079,offset+1.2));
+  function update(light) {
+    group.visible = Boolean(light);
+    if (!light) return;
+    updatePedestrians?.(light);
+    for(const {phase,lamp} of crossLenses) lamp.visible=phase===light.crossPhase;
+    group.position.z = light.line ?? signalLine;
+    board.visible = Boolean(light.route);
+    branch.visible = board.visible && !wide;
+    for (const arrow of arrows) arrow.visible = light.arrow === arrow.name;
+    const activePhase = opposing ? light.opposingPhase ?? light.phase : light.phase;
+    for (const {phase,lens} of lenses) lens.color.setHex(phase===activePhase ? colors[phase] : 0x111b1d);
+  }
+  update(null);
+  return {group,update};
 }
 
 function addSignage(scene) {
@@ -116,7 +294,7 @@ function setupCabin(car) {
   };
 }
 
-export async function createScene(container) {
+export async function createScene(container, wide=false, multilane=false) {
   const scene = new THREE.Scene();
   // Keep the side view consistent, limiting vertical zoom on narrow screens.
   const halfWidth = Math.tan(THREE.MathUtils.degToRad(47));
@@ -128,19 +306,36 @@ export async function createScene(container) {
   container.append(renderer.domElement);
 
   const loader = new GLTFLoader();
-  const [street, vehicle, materials, sky] = await Promise.all([
-    loader.loadAsync('/assets/neighborhood.glb'),
-    loader.loadAsync('/assets/kei-car.glb'),
+  const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
+    loader.loadAsync(multilane ? '/assets/multilane.glb?v=staggered-1' : wide ? '/assets/junction.glb' : '/assets/neighborhood.glb'),
+    loader.loadAsync('/assets/kei-car.glb?v=slim-mirrors-2'),
     loadSurfaces(),
     renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
+    multilane ? loader.loadAsync('/assets/pedestrian.glb') : null,
   ]);
   const car = vehicle.scene;
   scene.add(street.scene, car);
   springScene(scene, renderer, street.scene, car, materials, sky);
-  addSignage(scene);
+  if (!wide) addSignage(scene);
   addHorizon(scene);
-  captureStreet(scene, renderer, car, road.lotRight, road.drivewayZ);
-  const traffic = ['#596b77', '#a3ac99', '#8c4e43'].map((color) => otherCar(car, color));
+  captureStreet(scene, renderer, car, wide ? 0 : road.lotRight, road.drivewayZ);
+  let asphalt;
+  street.scene.traverse(mesh => {
+    if (mesh.material?.name?.startsWith('Asphalt')) asphalt = mesh.material;
+  });
+  const crossing = signalCrossing(asphalt,wide,multilane);
+  scene.add(crossing.group);
+  const opposite = wide ? signalCrossing(asphalt,true,multilane,true) : null;
+  if (opposite) {
+    const pivot = new THREE.Group();
+    pivot.rotation.y = Math.PI;
+    pivot.add(opposite.group);
+    scene.add(pivot);
+  }
+  const colors = ['#596b77', '#a3ac99', '#8c4e43'];
+  if (wide) colors.push('#d7a04b');
+  if (multilane) colors.push('#e3ded2','#717d8b','#913f34','#f1eee6','#2f5057');
+  const traffic = colors.map((color) => otherCar(car, color));
   const brakeLights = traffic.map(model => {
     const lamps = [];
     model.traverse(part => {
@@ -154,7 +349,7 @@ export async function createScene(container) {
     return lamps;
   });
   scene.add(...traffic);
-  for (const [index, { x, z, heading }] of parkedVehicles.entries()) {
+  for (const [index, { x, z, heading }] of (wide ? [] : parkedVehicles).entries()) {
     const parked = otherCar(car, ['#adb5bb', '#845240'][index]);
     parked.position.set(x, 0.018, z);
     parked.rotation.y = heading;
@@ -169,7 +364,7 @@ export async function createScene(container) {
 
   // The reflection capture ran before the parked cars were in place.
   renderer.shadowMap.needsUpdate = true;
-  const updateMirror = rearView(scene,renderer,car);
+  const updateMirror = rearView(scene,renderer,car,wide);
 
   function resize() {
     const { clientWidth: width, clientHeight: height } = container;
@@ -184,13 +379,42 @@ export async function createScene(container) {
   resize();
 
   const updateCabin = setupCabin(car);
+  // Each copy needs its own skeleton and mixer. Geometry and clips are shared.
+  const walkers = pedestrian ? [null, '#35a7a0', '#ca4854', '#527cc9'].map(color=>{
+    const model = cloneSkeleton(pedestrian.scene);
+    const coat = new Map();
+    if (color) model.traverse(part=>{
+      if (!part.isMesh || !part.material.name.startsWith('Amber')) return;
+      if (!coat.has(part.material)) {
+        const fabric = part.material.clone();
+        fabric.color.set(color);
+        coat.set(part.material,fabric);
+      }
+      part.material = coat.get(part.material);
+    });
+    const shade = contactShadow();
+    shade.scale.set(.25,.23,1);
+    shade.position.y = -.01;
+    shade.material.opacity = .55;
+    model.add(shade);
+    scene.add(model);
+    return pedestrianAnimator({scene:model, animations:pedestrian.animations});
+  }) : [];
   const wheel = car.getObjectByName('SteeringWheel');
   const seat = car.getObjectByName('DriverEye')?.position ?? new THREE.Vector3(0.327, 1.35, 0.31);
   function render(state, glance = 0) {
     updateCabin(state);
+    walkers.forEach((update,i)=>update(state.pedestrians[i],state.light.elapsed));
     wheel.rotation.y = THREE.MathUtils.degToRad(state.steering);
     positionCockpit(car, camera, seat, state, glance);
-    for (const [index, vehicle] of state.traffic.entries()) {
+    crossing.update(state.light);
+    opposite?.update(state.light);
+    const vehicles = multilane ? state.traffic.concat(state.crossTraffic) : state.traffic;
+    traffic.forEach((model,i) => {
+      const v=vehicles[i];
+      model.visible=Boolean(v && Math.abs(v.z)<115 && Math.abs(v.x)<79);
+    });
+    for (const [index, vehicle] of vehicles.entries()) {
       traffic[index].position.set(vehicle.x, 0.018, vehicle.z);
       traffic[index].rotation.y = vehicle.heading;
       for (const lamp of brakeLights[index]) lamp.emissiveIntensity = vehicle.braking ? 2.2 : 0;
@@ -200,6 +424,7 @@ export async function createScene(container) {
     // Keep the last forward-facing reference while the driver looks sideways.
     return glance ? null : wheelCenter(camera, wheel);
   }
+  render.pickControl = cockpitPicker(camera, wheel, car.getObjectByName('WiperStalk'), car.getObjectByName('SignalStalk'));
   return render;
 }
 
@@ -229,4 +454,50 @@ export function positionCockpit(car, camera, seat, state, glance = 0) {
   camera.rotateX(-pitch * .35);
   camera.rotateY(glance * 1.22);
   camera.rotateX(-.10);
+}
+
+// Test in model-local metres so the hit areas follow the moving cockpit and stalks.
+export function cockpitPicker(camera, wheel, wiper, signal) {
+  const caster = new THREE.Raycaster();
+  const ray = new THREE.Ray(), inverse = new THREE.Matrix4(), point = new THREE.Vector3();
+  const disk = new THREE.Plane(new THREE.Vector3(0,1,0),0);
+  const grip = side => new THREE.Box3().setFromCenterAndSize(
+    new THREE.Vector3(side*.244,.021,-.004), new THREE.Vector3(.112,.05,.044));
+  const left = grip(-1), right = grip(1);
+  function local(part) {
+    return ray.copy(caster.ray).applyMatrix4(inverse.copy(part.matrixWorld).invert());
+  }
+  return (x,y) => {
+    caster.setFromCamera({x:2*x-1,y:1-2*y}, camera);
+    // The rim covers the inside ends of the stalks.
+    if (local(wheel).intersectPlane(disk,point) && point.lengthSq() <= .192 ** 2) return 'wheel';
+    if (local(wiper).intersectsBox(left)) return 'wiper';
+    if (local(signal).intersectsBox(right)) return 'signal';
+    return null;
+  };
+}
+
+// Quaternius Hoodie Character (CC0), prepared by assets/build_pedestrian.py.
+export function pedestrianAnimator({scene: walker, animations}) {
+  walker.scale.setScalar(.94);
+  const mixer = new THREE.AnimationMixer(walker);
+  const idle = mixer.clipAction(THREE.AnimationClip.findByName(animations, 'Idle')).play();
+  const walk = mixer.clipAction(THREE.AnimationClip.findByName(animations, 'Walk')).play();
+
+  return ({x,z,direction=-1,visible=true,sidewalk=0}, elapsed) => {
+    walker.visible = visible;
+    if (!visible) return;
+    walker.rotation.y = sidewalk ? Math.sign(sidewalk)*Math.PI/2 : direction===1 ? 0 : Math.PI;
+    // Share the simulation clock and position, including when paused or restarted.
+    const distance = sidewalk ? Math.abs(sidewalk) : 6.6 + direction*z;
+    const weight = THREE.MathUtils.smoothstep(sidewalk ? distance : 6.6 - Math.abs(z), 0, .22);
+    const curb = THREE.MathUtils.smoothstep(Math.abs(z), 5.9, 6.3);
+    walker.position.set(x, .04 + .06*curb, z);
+    idle.time = elapsed % idle.getClip().duration;
+    idle.setEffectiveWeight(1-weight);
+    // One full left/right cycle covers about 1.6 m at this model scale.
+    walk.time = (distance / 1.6 % 1) * walk.getClip().duration;
+    walk.setEffectiveWeight(weight);
+    mixer.update(0);
+  };
 }
