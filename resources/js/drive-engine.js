@@ -17,6 +17,8 @@ async function loadSimulation() {
   const {instance} = await WebAssembly.instantiate(bytes);
   instance.exports.configure(road.laneWidth, road.drivewayZ, road.drivewayWidth,
     road.lotLeft, road.lotRight, road.lotDepth, road.stopX, road.roadStartZ, road.roadEndZ);
+  const {entry,exit,center,halfWidth,straightEnd,fork}=road.etc;
+  instance.exports.configure_toll(entry,exit,center,halfWidth,straightEnd,fork);
   return instance;
 }
 
@@ -104,11 +106,11 @@ export function simulate(car, parked, input, dt) {
   const turn = Number(Boolean(input.left)) - Number(Boolean(input.right));
   // Multilane phases: hold, through, cross. The last two have a variant
   // that holds opposing traffic at its own stop line during a staggered signal.
-  let phase = 0;
+  let phase = car.etc ? 10 : car.rural ? 9 : 0; // Dedicated straight road with no parking apron.
   if (car.junction?.multilane) {
     const stopOpposing = car.light.opposingPhase && car.light.opposingPhase!=='green';
     phase = car.light.elapsed===0 ? 4 : (car.light.crossPhase==='green' ? 6 : 5) + (stopOpposing ? 2 : 0);
-  } else if (car.junction) {
+  } else if (car.junction && !car.rural && !car.etc) {
     phase = car.light.arrow==='straight' ? 2 : car.light.arrow==='right' ? 3 : 1;
   }
   const result = engine.step(parked.length, car.x, car.z, car.heading, car.speed,
@@ -162,6 +164,7 @@ export function simulate(car, parked, input, dt) {
 }
 
 export function bindCockpitMouse(view, getHub, pick, press) {
+  const threshold = 10;
   let grip = null;
   function release() {
     view.style.cursor = '';
@@ -180,7 +183,7 @@ export function bindCockpitMouse(view, getHub, pick, press) {
     if (!part) return;
     event.preventDefault();
     view.setPointerCapture(event.pointerId);
-    grip = {id:event.pointerId, part, y:event.clientY, wheel:null};
+    grip = {id:event.pointerId, part, x:event.clientX, y:event.clientY, wheel:null};
     if (part === 'wheel') {
       grip.wheel = startMouseDrag(event.clientX, rect, getHub());
       view.classList.add('hub-meter');
@@ -198,13 +201,20 @@ export function bindCockpitMouse(view, getHub, pick, press) {
     if (!(event.buttons & 1)) return release();
     if (grip.wheel) return moveMouseDrag(grip.wheel, event.clientX, rect, getHub());
     const dy = event.clientY - grip.y;
-    if (grip.fired || Math.abs(dy) < 10) return;
+    if (Math.abs(event.clientX-grip.x) >= threshold) grip.moved = true;
+    if (grip.fired || Math.abs(dy) < threshold) return;
     grip.fired = true;
     press((dy < 0 ? 'Shift' : 'Control') + (grip.part === 'signal' ? 'Right' : 'Left'));
   });
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     view.addEventListener(name, event => {
-      if (event.pointerId === grip?.id) release();
+      if (event.pointerId !== grip?.id) return;
+      if (name === 'pointerup' && event.button === 0 && grip.part === 'signal'
+          && !grip.fired && !grip.moved && Math.abs(event.clientX-grip.x) < threshold
+          && Math.abs(event.clientY-grip.y) < threshold) {
+        press('signalCenter');
+      }
+      release();
     });
   }
   return {release, get wheel() { return grip?.wheel ?? null; }};

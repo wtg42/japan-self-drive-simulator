@@ -7,7 +7,7 @@
   <link rel="icon" href="data:,">
   <title>日本自駕練習 | Japan Drive</title>
   <link rel="stylesheet" href="/build/game.css?v=braking-1">
-  <script type="module" src="/build/game.js?v=amber-choice-1"></script>
+  <script type="module" src="/build/game.js?v=free-fork-1"></script>
 </head>
 <body>
   <header class="top">
@@ -27,6 +27,8 @@
         <button type="button" id="straight" disabled aria-pressed="false">03 A　箭頭直行</button>
         <button type="button" id="right" disabled aria-pressed="false">03 B　切道右轉</button>
         <button type="button" id="green-right" disabled aria-pressed="false">04　綠燈右轉</button>
+        <button type="button" id="rural" disabled aria-pressed="false">05　鄉間小路</button>
+        <button type="button" id="etc" disabled aria-pressed="false">06　高速入口 ETC</button>
       </nav>
       <h1 id="title">第一次在日本開車？</h1>
       <p>從路旁停車場出發，停在出口觀察來車，選擇左轉或右轉，沿行進方向的左側車道前進。</p>
@@ -64,7 +66,7 @@
           <span><kbd>P</kbd> 切換手煞車</span>
           <span><kbd>Q</kbd><kbd>E</kbd> 左右看</span>
           <span><strong>滑鼠左鍵</strong>　按住撥桿上下拖曳</span>
-          <span>右撥桿　↑ 左轉燈　↓ 右轉燈</span>
+          <span>右撥桿　↑ 左轉燈　↓ 右轉燈　點一下回中關燈</span>
           <span>左撥桿　↑ 開雨刷　↓ 關雨刷</span>
           <button type="button" id="reset" title="重新開始 (R)">↻ <span>重來</span></button>
         </div>
@@ -110,7 +112,7 @@
         <dt>Space</dt><dd>按住平穩煞車，停穩後保持靜止</dd>
         <dt>S ／ ↓</dt><dd>完全停穩後按住倒車。前進中按下無法煞車，請停穩後重新按下。</dd>
         <dt>鍵盤轉向</dt><dd>按住 A 或 ← 向左打方向盤，按住 D 或 → 向右打。輕點可微調，按住越久轉得越多，左右各可轉 540°。一般每秒轉 180°，換按反方向鍵時加快至每秒 360°，直到放開或打滿。</dd>
-        <dt>滑鼠撥桿</dt><dd>在右撥桿按住左鍵，上撥打左轉燈，下撥打右轉燈，同向再撥一次可取消。左撥桿上撥開雨刷，下撥關雨刷。每次按住只撥一次，放開後才能換操作區域。</dd>
+        <dt>滑鼠撥桿</dt><dd>在右撥桿按住左鍵，上撥打左轉燈，下撥打右轉燈，不拖曳直接點一下可讓撥桿回中並關閉方向燈，同向再撥一次也可取消。左撥桿上撥開雨刷，下撥關雨刷。每次按住只撥一次，放開後才能換操作區域。</dd>
         <dt>滑鼠轉向</dt><dd>游標移到方向盤上變成手掌時，按住左鍵左右拖曳。以盤心為準，往左打左、往右打右。從盤心到橫條右端的一半是右轉 270°，到最右端是 540°。停在原處就保持目標角度，拖回盤心可主動回正。</dd>
         <dt>操作範圍</dt><dd>按住方向盤後可拖出輪圈，經過撥桿也不會誤觸。拖曳方向盤時優先使用滑鼠，放開後才能改用鍵盤轉向。</dd>
         <dt>滑鼠轉速</dt><dd>每幀依目標與方向盤的角度差調整。差距越大，加速越快，最高每秒 364.5°。接近目標時減速，到位就停。反打也適用相同規則。</dd>
@@ -126,6 +128,8 @@
         <dt>第 3 關箭頭號誌</dt><dd>先停穩 1 秒，再看下排綠色箭頭。主燈是紅燈時，↑ 只開放直行，→ 只開放右轉。車頭首次越線時判定，越線後改變方向也會檢查。右轉後駛入支路左側。每項 1 分。</dd>
         <dt>04 圓形綠燈右轉</dt><dd>「時差式」表示雙向號誌不同步。本關對向全天禁右轉，對向先轉黃、紅，我方仍亮圓形綠燈。仍要確認最後一輛車已通過或停穩。從直行道起步，打右燈並按住 E 查看右後方，再切入右轉道。沿白色引導虛線右轉。紅燈不可越線。若已在路口內等候右轉，換燈時確認安全後儘速駛離，迫使橫向來車停下會判定不合格。勿妨礙對向直行或左轉車。右側斑馬線有行人正在或準備過街時，停在斑馬線前禮讓。車流和行人會循環出現。確認兩條對向車道都有足夠空檔、斑馬線已清空後再轉入任一同向車道，碰撞車輛或行人會結束練習。</dd>
         <dt>R</dt><dd>重新開始</dd>
+        <dt>05 鄉間小路</dt><dd>本關為無中央線、無車道劃分、無實體分隔且未另訂速限的一般道路，汽車限速 30 km/h。地面「止まれ」文字是提醒，單獨的文字不等於法定一時停止標誌。本關要求兩處都在白線前 2 公尺內靠左完全停穩 3 秒，移動就重新計時。3 秒與 2 公尺是練習評分標準。停滿 3 秒後保持靜止，分別按住 Q、E 各至少 0.25 秒。第一處有右方來車，第二處有雙向來車。等來車完全通過再越線。每處各評停車、查看、讓車，再加全程速限與無碰撞，共 8 項。</dd>
+        <dt>06 高速入口・ETC</dt><dd>車載器已插入有效 ETC 卡。依看板選紫色「ETC専用」，避開綠色「一般」。進站前減至 20 km/h 以下，確認欄杆開啟再徐行通過。出站後先保持直行，再利用 150 公尺加速、看牌選道。名護（北上）和那霸（南下）皆可，車頭進入任一分支即結算，方向不計分。進站後無法倒車，誤入一般收費車道會結束練習。</dd>
         <dt>Esc</dt><dd>暫停或繼續練習</dd>
       </dl>
       <button class="primary">返回練習</button>

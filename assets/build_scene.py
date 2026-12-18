@@ -167,6 +167,55 @@ def street_drain(x,z,base=0):
     detail("Grate spine",(x,base+.072,z),(.026,.012,.62),"#adaca1")
 
 
+def street_gable(x,h,z,a,b,style,wall,tile):
+    # A standing-seam roof with its ridge facing the street.
+    rise = 1.66 if style == 0 else 1.12
+    crest = z if style == 0 else z+b*.34
+    for side in (-1,1):
+        edge = z+side*b
+        span = crest-edge
+        corners = [(x+dx,h+y,t) for y,t in ((0,edge),(rise,crest)) for dx in (-a,a)]
+        sheet = corners+[(px,y-.12,pz) for px,y,pz in corners]
+        faces = [(0,2,3,1),(4,5,7,6),(0,1,5,4),(2,6,7,3),(0,4,6,2),(1,3,7,5)]
+        mesh("Folded roof",sheet,faces if side<0 else [f[::-1] for f in faces],tile,"Tile "+tile)
+        for end in (-1,1):
+            px = x+end*(a-.64)
+            # Follow the pitch up from the wall, leaving the overhang clear.
+            eave = edge-side*.46
+            panel = [(px,h,eave),(px,h+rise*.46/abs(span)-.06,eave),
+                     (px,h+rise-.06,crest),(px,h,crest)]
+            mesh("Gable plaster",panel,[(0,1,2,3) if end == -side else (3,2,1,0)],wall,"Stucco "+wall)
+        battens = Tubes()
+        for i in range(17):
+            px = x+a*(i/8-1)
+            battens.add([(px,h+.012,edge),(px,h+rise+.012,crest)],[.026,.026],4)
+        battens.finish("Standing seams","#403c3a")
+        detail("Eave channel",(x,h-.07,edge),(2*a,.14,.14),"#403c3a")
+    detail("Roof crown",(x,h+rise,crest),(2*a+.04,.105,.18),"#403c3a")
+
+
+def condenser(x,z,side):
+    # Wall-mounted condenser with a recessed fan grille on the side elevation.
+    y = .59
+    def panel(name,dx,dy,out,w,h,d,shade):
+        detail(name,(x+dx,y+dy,z+side*out),(w,h,d),shade)
+    panel("Condenser",0,0,.235,.89,.59,.34,"#ded8c9")
+    for dx in (-.31,.31):
+        panel("Mounting shoe",dx,-.325,.22,.08,.065,.44,"#78756e")
+    grille = Tubes()
+    grille.add([(x-.115,y,z+side*k) for k in (.402,.413)],[.241,.241],24)
+    grille.finish("Fan well","#403c3a")
+    bars = Tubes()
+    for j in range(-6,7):
+        dx = j*.036
+        dy = sqrt(.236**2-dx**2)
+        bars.add([(x-.115+dx,y+t*dy,z+side*.422) for t in (-1,1)],[.005,.005],4)
+    bars.add([(x-.115,y,z+side*k) for k in (.41,.434)],[.067,.067],12)
+    bars.finish("Fan guard","#adaca1")
+    panel("Service hatch",.282,0,.413,.23,.5,.018,"#adaca1")
+    panel("Service label",.282,.145,.425,.145,.04,.012,"#536673")
+
+
 def house(x, z, w, d, floors, wall, tile, detailed=True):
     h = floors * 2.55 + 0.28
     sign = 1 if x < 0 else -1
@@ -182,7 +231,13 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
     detail("Plaster",(x,h/2,z),(w,h,d),wall,"Stucco "+wall)
     # Long eaves parallel to the road with a raised ridge.
     a,b = w/2+0.64,d/2+0.46
-    if detailed and abs(z-8) < 42:
+    gable = style != 2
+    if gable:
+        street_gable(x,h,z,a,b,style,wall,tile)
+        dz = 0 if style == 0 else b*.34
+        for i in range(5):
+            front("Attic vent",.045,h+.29+i*.075,dz,.11,.047,.64,trim)
+    elif detailed and abs(z-8) < 42:
         tiled_roof(x,h,z,a,b,tile)
     else:
         points = [(x+dx,h+dy,z+dz) for dx,dy,dz in
@@ -190,7 +245,8 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
         mesh("Ceramic tiles",points,[(0,3,5,4),(1,4,5,2)],tile,"Tile "+tile)
         mesh("Gables",points,[(0,4,1),(3,2,5),(0,1,2,3)],wood)
     for side in (-1,1):
-        detail("Fascia",(x+side*a,h-.06,z),(.14,.19,2*b),trim)
+        if not gable:
+            detail("Fascia",(x+side*a,h-.06,z),(.14,.19,2*b),trim)
         detail("Rain pipe",(face+sign*.08,h/2,z+side*(d/2-.14)),(.11,h,.11),trim)
         detail("Side window",(x,1.53,z+side*(d/2+.03)),(1.75,1.14,.09),"#536673","Window")
         detail("Side awning",(x,2.18,z+side*(d/2+.15)),(2,.09,.46),trim)
@@ -201,6 +257,24 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
             detail("Side transom",(x,1.82,z+side*(d/2+.09)),(1.8,.05,.05),trim)
     if nearby:
         street_entry(face,sign,z,d,style)
+        condenser(x+sign*.98,z+d/2,1)
+        if style == 1:
+            for j in range(13):
+                front("Cedar backing",.026,1.31,(j-6)*.127,.042,2.34,.119,wood)
+            for side in (-1,1):
+                for i in range(9):
+                    detail("Cedar kickboard",(x,.37+.135*i,z+side*(d/2+.024)),(w,.126,.038),wood)
+        elif style == 2:
+            for side in (-1,1):
+                front("Corner post",.04,h/2,side*(d/2-.045),.105,h,.09,wood)
+            front("Beam",.056,2.57,0,.15,.15,d,wood)
+        if floors>1:
+            for side in (-1,1):
+                detail("Upper sash",(x,4.12,z+side*(d/2+.05)),(2.23,1.3,.105),"#536673","Window")
+                for dx in (-1.12,0,1.12):
+                    detail("Upper stile",(x+dx,4.12,z+side*(d/2+.115)),(.072,1.36,.055),trim)
+                detail("Upper sill",(x,3.44,z+side*(d/2+.14)),(2.4,.092,.28),trim)
+                detail("Upper awning",(x,4.86,z+side*(d/2+.18)),(2.56,.12,.54),trim)
         front("Porch lining",.41,2.269,0,.97,.045,1.78,wood)
         front("Porch light",.47,2.224,0,.19,.045,.47,"#f5eee0")
         for side in (-1,1):
@@ -225,10 +299,18 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
             front("Sill",.16,y-.74,dz,.36,.095,2.14,trim)
             front("Sun shade",.22,y+.83,dz,.63,.105,2.34,trim)
         if floor:
-            front("Balcony",.34,y-.93,0,.97,.16,d*.83,trim)
-            front("Handrail",.79,y+.02,0,.08,.07,d*.83,trim)
-            for j in range(-16,17):
-                front("Baluster",.79,y-.47,j*d*.025,.04,.94,.04,trim)
+            center = d*.24 if style == 1 else 0
+            width = d*(.44 if style == 1 else .83)
+            front("Balcony",.34,y-.93,center,.97,.16,width,trim)
+            front("Handrail",.79,y+.02,center,.08,.07,width,trim)
+            if style == 0:
+                front("Balcony parapet",.77,y-.5,center,.11,.78,width,wall,"Stucco "+wall)
+            else:
+                count = round(width/.17)
+                for j in range(count+1):
+                    front("Baluster",.79,y-.47,center+width*(j/count-.5),.05,.94,.065,wood)
+            for side in (-1,1):
+                front("Balcony return",.42,y+.02,center+side*width/2,.77,.07,.07,trim)
     front("Entry",.08,1.18,0,.24,2.23,1.27,trim)
     for j in range(-4,5):
         front("Cedar slat",.22,1.19,j*.12,.064,2.1,.085,wood)
@@ -274,25 +356,135 @@ def foliage(x,h,z,width,pink,hedge=False,density=None):
         for u,v in ((-1,-1),(1,-1),(1,1),(-1,1)):
             points.append((x+dx+u*size*cos(a)/2,y+v*size*.45,z+dz+u*size*sin(a)/2))
         faces.append(tuple(range(idx,idx+4)))
+    leaf_mesh(points,faces,pink)
+
+
+def leaf_mesh(points,faces,pink):
     obj = mesh("Leaf sprays",points,faces,"#ffffff","Sakura" if pink else "Leaves")
     uv = obj.data.uv_layers.new()
     for i,loop in enumerate(uv.data):
         loop.uv = ((0,0),(1,0),(1,1),(0,1))[i%4]
 
 
+class Tubes:
+    """Batch tapered branches, cables and turned fittings into one mesh per finish."""
+    def __init__(self):
+        self.vertices, self.faces = [], []
+
+    def add(self, path, radii, sides=8):
+        path = list(map(Vector, path))
+        start = len(self.vertices)
+        axis = (path[1]-path[0]).orthogonal().normalized()
+        for i, (p, r) in enumerate(zip(path, radii, strict=True)):
+            tangent = (path[min(i+1,len(path)-1)]-path[max(0,i-1)]).normalized()
+            normal = tangent.cross(axis).normalized()
+            axis = normal.cross(tangent)
+            ring = len(self.vertices)
+            for j in range(sides):
+                a = j*tau/sides
+                self.vertices.append(p+r*(axis*cos(a)+normal*sin(a)))
+                if i:
+                    k, l = ring+j, ring+(j+1)%sides
+                    self.faces.append((k-sides,l-sides,l,k))
+        self.faces.extend([tuple(reversed(range(start,start+sides))),tuple(range(ring,ring+sides))])
+
+    def finish(self, name, shade):
+        mesh(name,self.vertices,self.faces,shade)
+
+
 def tree(x,z,pink=False):
+    # Keep one global draw per tree so changing its branches never moves a house.
     h = RANDOM.uniform(3.3,4.25)
-    detail("Trunk",(x,h*.32-.07,z),(.21,h*.64+.14,.21),"#574236")
-    for i in range(6):
-        a = tau*i/6
-        branch = detail("Bough",(x+.51*cos(a),h*.65,z+.51*sin(a)),(.11,1.82,.11),"#574236")
-        # Rotate around the centre of the branch.
-        center = Vector((x+.51*cos(a),-z-.51*sin(a),h*.65))
-        for vertex in branch.data.vertices:
-            vertex.co -= center
-        branch.location = center
-        branch.rotation_euler = (0,.68,-a)
-    foliage(x,h,z,1.94,pink)
+    rng = Random(f"tree:{x}:{z}")
+    near = abs(z)<82 and abs(x)<55
+    wood = Tubes()
+    radius = rng.uniform(.11,.155)
+    lean = rng.uniform(-.18,.18)
+    trunk = [Vector((x+lean*t+.055*sin(t*8),h*t,z+.075*sin(t*6))) for t in (-.03,.065,.26,.48,.69,.87,1)]
+    wood.add(trunk,[radius*s for s in (1.65,1.02,.95,.78,.56,.29,.06)],12 if near else 7)
+    if near:
+        for i in range(5):
+            angle = i*tau/5
+            wood.add([trunk[1],(x+.34*cos(angle),-.045,z+.34*sin(angle))],[.085,.027],6)
+    # Uneven whorls with a high central leader and wider, drooping outer fans.
+    crowns = [(trunk[-1],.98)]
+    spread = rng.uniform(1.32,1.74) if pink else rng.uniform(.98,1.48)
+    for i in range(8):
+        a = i*2.4+rng.uniform(-.32,.32)
+        radial = Vector((cos(a),0,sin(a)))
+        lateral = Vector((-sin(a),0,cos(a)))
+        length = spread*rng.uniform(.78,1.14)*(1-.045*i)
+        start = trunk[3+i//4]
+        elbow = start+radial*length*.38+Vector((0,rng.uniform(.36,.68),0))
+        tip = start+radial*length+lateral*rng.uniform(-.3,.3)
+        tip.y = max(elbow.y+.23,h+rng.uniform(-.64,.03)+.062*i)
+        fork = elbow.lerp(tip,.55)+lateral*rng.uniform(-.16,.16)
+        wood.add([start,elbow,fork,tip],[.071,.047,.031,.009],8 if near else 5)
+        crowns.append((tip,rng.uniform(.58,.85)))
+        for side in (-1,1):
+            end = fork+lateral*side*rng.uniform(.31,.62)+Vector((0,rng.uniform(.14,.6),0))
+            wood.add([elbow,fork.lerp(end,.52),end],[.033,.02,.005],5)
+            crowns.append((end,.53))
+            if near:
+                wood.add([fork,tip.lerp(end,.35),end+radial*.23],[.021,.012,.004],5)
+    wood.finish("Cherry trunk" if pink else "Garden tree","#523c34" if pink else "#564534")
+    points, faces = [], []
+    for center, size in crowns:
+        for _ in range(round(size*(19 if near else 8))):
+            a = rng.random()*tau
+            r = size*sqrt(rng.random())
+            p = center+Vector((r*cos(a),rng.uniform(-.42,.53)*size-.32*r*r,r*sin(a)))
+            yaw, tilt = rng.random()*tau, rng.uniform(-.8,.8)
+            half = rng.uniform(.19,.39) if near else rng.uniform(.34,.55)
+            u = Vector((cos(yaw),0,sin(yaw)))*half
+            v = Vector((-sin(yaw)*sin(tilt),cos(tilt),cos(yaw)*sin(tilt)))*half
+            k = len(points)
+            points.extend([p-u-v,p+u-v,p+u+v,p-u+v])
+            faces.append((k,k+1,k+2,k+3))
+    leaf_mesh(points,faces,pink)
+
+
+def utility_row(x, poles):
+    concrete, metal, ceramic, wire, yellow = (Tubes() for _ in range(5))
+    sign = 1 if x>0 else -1
+    for i,z in enumerate(poles):
+        def post(batch,dx,heights,radii,sides=12):
+            batch.add([(x+dx,h,z) for h in heights],radii,sides)
+        post(concrete,0,[-.06,.36,6.82],[.159,.15,.092],16)
+        for y in (.28,1.23,3.88,5.28,6.28):
+            r = .168-.009*y
+            post(metal,0,[y,y+.06],[r,r])
+        for j in range(3):
+            y = .39+j*.255
+            post(yellow,0,[y,y+.13],[.155,.155])
+        metal.add([(x-.72,6.4,z),(x+.72,6.4,z)],[.068,.068],6)
+        for side in (-1,1):
+            metal.add([(x,5.93,z),(x+side*.55,6.4,z)],[.028,.028],6)
+        for dx in (-.55,0,.55):
+            post(ceramic,dx,[6.45,6.52,6.55,6.61,6.64,6.7],[.05,.088,.045,.088,.045,.064],8)
+        if i%2 == 0:
+            # Ribbed transformer canister and its two insulated jumpers.
+            offset = sign*.39
+            metal.add([(x,4.67,z),(x+offset,4.67,z)],[.075,.075])
+            post(concrete,offset,[4.7,4.76,5.46,5.5],[.18,.235,.235,.26],16)
+            for y in (4.76,5.03,5.31,5.48):
+                post(metal,offset,[y,y+.035],[.25,.25],16)
+            for dx in (-.12,.12):
+                post(ceramic,offset+dx,[5.51,5.63,5.69],[.042,.064,.034],8)
+                wire.add([(x+offset+dx,5.68,z),(x+offset+dx,5.9,z+.22),
+                          (x+dx,6.08,z+.25),(x+dx,6.4,z)],[.017]*4,5)
+        else:
+            metal.add([(x,4.25,z),(x-sign*.38,4.56,z),(x-sign*.94,4.56,z)],[.042]*3)
+            detail("Street light",(x-sign*.94,4.55,z),(.64,.12,.24),"#403c3a")
+            detail("Lamp diffuser",(x-sign*.94,4.477,z),(.56,.045,.207),"#f5eee0")
+    for start,end in zip(poles,poles[1:]):
+        for dx,height,sag,r in ((-.55,6.69,.64,.014),(0,6.69,.67,.014),(.55,6.69,.64,.014),(0,5.87,.78,.023)):
+            wire.add([(x+dx,height-4*sag*t*(1-t),start+(end-start)*t)
+                      for t in (j/12 for j in range(13))],[r]*13,5)
+    for batch,name,shade in ((concrete,"Spun concrete","#827f77"),(metal,"Steel fittings","#464441"),
+                            (wire,"Distribution lines","#37363a"),(ceramic,"Insulators","#c4c3b8"),
+                            (yellow,"Pole reflector","#d59f36")):
+        batch.finish(name,shade)
 
 
 def bake_cabin():
@@ -328,6 +520,37 @@ def bake_cabin():
         obj.hide_render = False
 
 
+def merge_street(groups):
+    # Thousands of individual join operations are costly in large junctions.
+    # Combine world-space faces per material once, retaining the leaf UVs.
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    originals = []
+    for (material, _), objects in groups.items():
+        if len(objects) == 1 and not objects[0].modifiers:
+            continue
+        verts, faces, uv = [], [], []
+        for obj in objects:
+            source = obj.evaluated_get(depsgraph) if obj.modifiers else obj
+            data = source.data
+            offset = len(verts)
+            transform = source.matrix_world.copy()
+            verts.extend(transform @ v.co for v in data.vertices)
+            faces.extend(tuple(offset+i for i in poly.vertices) for poly in data.polygons)
+            if material.name in ("Sakura","Leaves"):
+                uv.extend(tuple(loop.uv) for loop in data.uv_layers.active.data)
+        data = bpy.data.meshes.new(material.name)
+        data.from_pydata(verts, [], faces)
+        if uv:
+            layer = data.uv_layers.new()
+            for loop, coords in zip(layer.data,uv,strict=True):
+                loop.uv = coords
+        data.materials.append(material)
+        bpy.context.collection.objects.link(bpy.data.objects.new(material.name,data))
+        originals.extend(objects)
+    bpy.data.batch_remove(ids=originals)
+
+
 def export(name):
     bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "assets" / f"{name}.blend"), compress=True)
     if name == "kei-car":
@@ -340,6 +563,9 @@ def export(name):
         material = obj.active_material
         if material.surface_render_method != "BLENDED":
             groups.setdefault((material,obj.parent), []).append(obj)
+    if name != "kei-car":
+        merge_street(groups)
+        groups.clear()
     for (material, parent), objects in groups.items():
         if len(objects) == 1:
             continue
@@ -399,12 +625,7 @@ def junction(multilane=False):
                     obj.location.x, obj.location.y = -y, x+side*(1.6+extra)
                     obj.rotation_euler.z += pi/2
                 tree(sign*(23+extra+12*k),side*(5.25+extra),k%2==0)
-            for k in range(5):
-                z=side*(8+extra+23*k)
-                detail("Utility pole",(sign*(5.66+extra),3.4,z),(.19,6.8,.19),"#746f64")
-                detail("Crossarm",(sign*(5.66+extra),6.48,z),(1.38,.12,.14),"#69665d")
-                for dx in (-.5,0,.5):
-                    detail("Wire",(sign*(5.66+extra)+dx,6.56,z+side*11.5),(.027,.027,23),"#444544")
+            utility_row(sign*(5.66+extra),[side*(8+extra+23*k) for k in range(6)])
         short_green = multilane and sign < 0
         stop_x = 4.5 if short_green else -sign*(1.5+extra/2)
         detail("Stop line",(stop_x,.015,sign*(7.86+extra)),(5.78 if short_green else 5.78+extra,.025,.28),white)
@@ -446,8 +667,189 @@ def junction(multilane=False):
                 else:
                     points=[(0,-1.97),(.55,-.52),(0,-.82),(-.55,-.52)]
                 mesh("Direction",[(x+sign*a,.027,sign*(d+b)) for a,b in points],
-                     [(0,1,2),(0,2,3),(2,1,0),(3,2,0)],white)
+                     [(2,1,0),(3,2,0)],white)
     export("multilane" if multilane else "junction")
+
+
+def toll_plaza():
+    RANDOM.seed(86)
+    leaves.seed(208)
+    p = loads((ROOT / "assets" / "lesson_layout.json").read_text())["etc"]
+    entry, end, center, half, bar = (p[k] for k in ("entry","exit","center","halfWidth","bar"))
+    edge = center+half
+    white, steel, dark = "#f2eee1","#95a8ac","#334550"
+    detail("Meadow",(0,-.35,-55),(620,.44,800),"#819457","Grass")
+    fork = p["fork"]
+    length = 110-fork
+    midpoint = (110+fork)/2
+    detail("Approach",(0,-.11,midpoint),(edge*2,.22,length),"#686971","Asphalt")
+
+    # Continue the two lanes around a protected gore. Use the same parabola
+    # as the simulation, then extend the tangent beyond the finish.
+    def bend(d):
+        t = min(d,32)
+        return p["curve"]*t*(2*d-t)
+
+    def ribbon(side, name, offset, width, height, shade, material=None):
+        points = []
+        faces = []
+        for d in range(81):
+            x = side*(bend(d)+offset)
+            points.extend([(x-width/2,height,fork-d),(x+width/2,height,fork-d)])
+            if d:
+                k = d*2
+                faces.append((k-2,k-1,k+1,k))
+        mesh(name,points,faces,shade,material)
+
+    # Guide sign truss, crash cushion and striped nose.
+    for offset in p["signOffsets"]:
+        for x in (-4.65,4.65):
+            detail("Sign support",(x,3.2,fork+offset),(.25,6.4,.25),steel)
+        for h in (4.8,6.1):
+            detail("Gantry",(0,h,fork+offset),(10,.24,.28),steel)
+    for i in range(6):
+        detail("Cushion",(0,.11+i*.20,fork-.55),(1.15,.20,1.1),dark if i%2 else "#ffb327")
+    for i in range(4):
+        z = fork+1+i*1.3
+        w = .56-i*.12
+        mesh("Gore paint",[(-w,.014,z), (0,.014,z+.65), (w,.014,z),
+                           (w,.014,z-.34),(0,.014,z+.31),(-w,.014,z-.34)],
+             [(0,1,4,5),(1,2,3,4)],white)
+    for side in (-1,1):
+        x = side*edge
+        detail("Edge line",(x-side*.12,.005,midpoint),(.13,.01,length),white)
+        detail("Crash rail",(x+side*.14,.68,midpoint),(.16,.36,length),steel)
+        ribbon(side,"Ramp",center,2*half,0,"#686971","Asphalt")
+        for boundary,sign in ((edge,1),(center-half,-1)):
+            ribbon(side,"White line",boundary-sign*.12,.13,.012,white)
+            for d in range(0,80,2):
+                a = side*(bend(d)+boundary+sign*.12)
+                b = side*(bend(d+2)+boundary+sign*.12)
+                # Shift each end to meet its next post.
+                rail = detail("Ramp rail",(a,.68,fork-d-1),(.16,.36,2),steel)
+                for vertex in rail.data.vertices:
+                    if vertex.co.y > -fork+d+1:
+                        vertex.co.x += b-a
+                detail("Ramp post",(a,.39,fork-d),(.15,.82,.14),dark)
+                detail("Reflector",(a,.9,fork-d),(.13,.12,.08),"#ffb42e")
+        for z in range(fork,100,5):
+            detail("Rail support",(x+side*.23,.36,z),(.14,.86,.15),dark)
+            detail("Reflector",(x+side*.13,.92,z),(.13,.14,.09),"#ffb42e")
+        for i,z in enumerate(range(fork+3,84,9)):
+            tree(side*(9+i%4),z+side*2,i%8==2)
+        for z in range(fork+20,80,24):
+            detail("Light pole",(side*5,4,z),(.14,8,.14),steel)
+            detail("Lamp",(side*4.1,8,z),(2,.15,.36),dark)
+            detail("Lens",(side*3.6,7.9,z),(1,.08,.32),white)
+        for z in (entry+7,entry+19,entry+31):
+            x=side*center
+            detail("Guide arrow",(x,.009,z),(.18,.014,2.9),white)
+            mesh("Guide tip",[(x-.64,.017,z-1),(x+.64,.017,z-1),(x,.017,z-2.7)],[(0,1,2)],white)
+        # Short transverse paint marks announce the slower approach.
+        for z in (6,1,-3,-7,-10,-13,-15,-17):
+            detail("Deceleration stripe",(side*3.63,.011,z),(.84,.012,.31),white)
+        for z in (entry-2,bar+1):
+            for dx in (-1,1):
+                detail("ETC sensor",(side*center+dx*1.94,1.12,z),(.22,2.24,.38),steel)
+                detail("Reader",(side*center+dx*1.94,1.91,z+.2),(.21,.32,.06),dark)
+    for z in list(range(entry+3,12,5))+list(range(fork+8,end,6)):
+        detail("Lane guide",(0,.006,z),(.14,.012,2.6),white)
+    for x in (0,center*2,-center*2):
+        detail("Island",(x,.16,(entry+end)/2),(2*(center-half),.32,entry-end),"#bfb9a8")
+        for i in range(6):
+            detail("Hazard band",(x,.12+.21*i,entry-.26),(1.18,.21,.51),dark if i%2 else "#efa42a")
+        for z in (entry-4,bar-1):
+            detail("Column",(x,2.6,z),(.47,5.2,.52),steel)
+        z=bar+6
+        detail("Booth",(x,1.46,z),(1.13,2.86,3.7),"#dfdfcf")
+        detail("Booth glazing",(x,1.96,z),(1.16,1.14,3.74),"#345361")
+        for dz in (-1.82,-.72,.72,1.82):
+            detail("Mullion",(x,1.96,z+dz),(1.18,1.2,.06),white)
+        detail("Awning",(x,3,z),(1.19,.2,4.1),"#216c6e")
+    detail("Canopy",(0,5.26,bar+6),(13,.54,18),steel)
+    detail("Fascia",(0,5.48,bar+6),(13.2,.31,18.2),"#146a67")
+    for z in range(bar-2,entry-1,2):
+        detail("Truss",(0,4.89,z),(11,.22,.15),dark)
+    # Keep the entire approach and the visible ramp extensions clear of the hills.
+    for i in range(24):
+        a=tau*i/24
+        x,z=155*cos(a),midpoint+length*.5*sin(a)+135*sin(a)
+        ridge=[(x,24+11*cos(i*5),z)]+[(x+62*cos(tau*j/12),-.4,z+62*sin(tau*j/12)) for j in range(12)]
+        mesh("Foothills",ridge,[(0,(j+1)%12+1,j+1) for j in range(12)],"#839a88")
+    export("etc")
+
+
+def rural():
+    RANDOM.seed(42)
+    leaves.seed(101)
+    layout = loads((ROOT / "assets" / "lesson_layout.json").read_text())
+    edge, lines = layout["laneWidth"],layout["rural"]["stops"]
+    crossings = [line-3.4 for line in lines]
+    rng = Random(513)
+    detail("Valley floor",(0,-.32,-48),(650,.45,650),"#818e53","Grass")
+    detail("Country road",(0,-.11,-48),(edge*2,.22,290),"#686971","Asphalt")
+    for line,cross in zip(lines,crossings):
+        detail("Farm crossing",(0,-.09,cross),(104,.17,4.6),"#686971","Asphalt")
+        detail("Stop stripe",(-edge/2,.009,line-.16),(edge-.12,.018,.32),"#fff9e7")
+    # A road legend at the first crossing, a roadside sign at the second.
+    x, z = -edge-.47, lines[1]
+    post = Tubes()
+    post.add([(x,-.15,z-.075),(x,2.75,z-.075)],[.048,.048])
+    post.finish("Stop post","#dddcd3")
+    for offset,size,top,tip,shade in ((0,.54,2.82,1.88,"#fff9e7"),(.012,.48,2.78,1.96,"#cc261d")):
+        mesh("Stop board",[(x-size,top,z+offset),(x,tip,z+offset),(x+size,top,z+offset)],[(0,1,2)],shade)
+    for side in (-1,1):
+        for start,end in [(-190,crossings[1]-2.3),(crossings[1]+2.3,crossings[0]-2.3),(crossings[0]+2.3,95)]:
+            length = end-start
+            center = (start+end)/2
+            detail("Grass verge",(side*(edge+.63),-.055,center),(1.26,.105,length),"#8f9a5e","Grass")
+            detail("Irrigation ditch",(side*(edge+.26),.001,center),(.48,.01,length),"#414c44")
+            for dx in (.04,.47):
+                detail("Drain edge",(side*(edge+dx),.016,center),(.085,.046,length),"#b6b5a6")
+            for i in range(int(length//4)):
+                pz = start+2+i*4
+                if abs(pz-lines[1])<1 and side<0:
+                    continue
+                detail("Delineator",(side*(edge+.54),.35,pz),(.082,.8,.09),"#eceadd")
+                detail("Reflector",(side*(edge+.54),.68,pz),(.09,.087,.098),"#e8ac48")
+            fields = max(1,round(length/19))
+            for i in range(fields):
+                pz = start+(i+.5)*length/fields
+                depth = length/fields-.28
+                shade = rng.choice(["#afbc59","#c4bb72","#769946","#6e9849"])
+                detail("Paddy",(side*17,-.086,pz),(26.7,.16,depth),shade)
+                detail("Bund",(side*17,.049,pz+depth/2),(26.9,.16,.28),"#728344")
+                for k in range(29):
+                    detail("Crop row",(side*(4+k*.84),.038,pz),(.28,.09,depth-.38),"#899944")
+                if i%2 == 0:
+                    tree(side*31,pz,pink=False)
+        # Farmhouses sit behind the fields, with uninterrupted sight lines at both junctions.
+        for i,pz in enumerate((19,-31,-54,-96,-121)):
+            if i%2 != int(side>0):
+                continue
+            before = set(bpy.context.scene.objects)
+            house(side*7.8,pz,5.5,7.8,1+i%2,"#f2dfc4","#3f4b53")
+            for obj in set(bpy.context.scene.objects)-before:
+                obj.location.x += side*11
+            tree(side*13.8,pz-4.3,i%3==0)
+            tree(side*14.5,pz+4.3)
+        for i,pz in enumerate((32,4,-22,-43,-62,-88,-108,-131)):
+            if (i+int(side>0))%3:
+                tree(side*3.54,pz,i in (1,5))
+    utility_row(3.3,[48,23,-2,-27,-52,-81,-106,-131])
+    # Layered wooded ridges close the horizon beyond the playable road.
+    for layer,shade in enumerate(("#869d85","#98ada4","#afbfbd")):
+        for i in range(16):
+            a = tau*i/16+layer*.16
+            distance = 158+layer*42
+            x,z = cos(a)*distance,-46+sin(a)*distance
+            radius = rng.uniform(45,72)
+            points = [(x,rng.uniform(17,33)+layer*10,z)]
+            for j in range(13):
+                t = tau*j/13
+                points.append((x+radius*cos(t),-.4,z+radius*sin(t)))
+            mesh("Ridge",points,[(0,(j+1)%13+1,j+1) for j in range(13)],shade)
+    export("rural")
 
 
 def neighborhood():
@@ -505,18 +907,7 @@ def neighborhood():
                 tree(side*4.06, z-2.1 if z == 17 else z-5.1, pink=i<7 and z!=17)
         x = side * (edge + 0.78)
         poles = (17,-8,-31,-56,-84,-109,-135)
-        for z in poles:
-            block("Utility pole", (x,3.35,z), (0.19,6.7,0.19), "#746f64", bevel=0.04)
-            detail("Crossarm", (x,6.43,z), (1.35,0.14,0.15), "#69665d")
-        for wire in (-0.49,0,0.49):
-            wire_x = x + wire
-            for tip, end in zip(poles,poles[1:]):
-                for i in range(6):
-                    a,b = i/6,(i+1)/6
-                    za,zb = tip+(end-tip)*a,tip+(end-tip)*b
-                    ha,hb = 6.59-3.8*a*(1-a),6.59-3.8*b*(1-b)
-                    mesh("Utility wire",[(wire_x,ha,za),(wire_x,hb,zb),(wire_x,hb+0.038,zb),(wire_x,ha+0.038,za)],
-                         [(0,1,2,3),(3,2,1,0)],"#555553")
+        utility_row(x,poles)
     for z in range(int(road_start)-3,int(road_end)+2,-6):
         detail("Dashed center marking", (0,0.014,z), (0.09,0.018,2.9), "#eae1ca")
 
@@ -542,7 +933,7 @@ def neighborhood():
                                           (-0.018,"#ed2724",0.44,2.72,1.99)):
         x = sign_x + offset
         mesh("Inverted triangular stop sign", [(x,top,sign_z-size),(x,top,sign_z+size),(x,tip,sign_z)],
-             [(0,2,1),(0,1,2)],shade)
+             [(0,2,1)],shade)
     for x,z in ((-6.5,3.14),(4.3,3.25),(-16.6,-1),(-16.4,16),(13,12),(12,-7),(-8,-51),(8,-76),(-10,-96)):
         tree(x,z,True)
     tree(4.18,10.36,True)
@@ -1179,7 +1570,7 @@ def car():
 
 
 if __name__ == "__main__":
-    generators = {"neighborhood": neighborhood, "kei-car": car, "junction": junction, "multilane": lambda: junction(True)}
+    generators = {"etc": toll_plaza, "neighborhood": neighborhood, "rural": rural, "kei-car": car, "junction": junction, "multilane": lambda: junction(True)}
     parser = ArgumentParser()
     parser.add_argument("asset", choices=generators, nargs="?")
     args = parser.parse_args(argv[argv.index("--") + 1:] if "--" in argv else [])

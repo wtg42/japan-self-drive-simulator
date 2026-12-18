@@ -19,7 +19,7 @@ export const arrowLine = branchZ + 7;
 
 export function lessonFromSearch(search) {
   const id = new URLSearchParams(search).get('lesson');
-  return ['parking', 'signal', 'straight', 'right', 'green-right'].includes(id) ? id : 'parking';
+  return ['parking', 'signal', 'straight', 'right', 'green-right', 'rural', 'etc'].includes(id) ? id : 'parking';
 }
 
 export function createDrive(random = Math.random, lesson = 'parking') {
@@ -35,12 +35,33 @@ export function createDrive(random = Math.random, lesson = 'parking') {
     leftDistance: 0, failed: new Set(), event: '',
     signal: null, blinkTime: 0, blinkOn: false, turnStarted: false, signalLever: 0,
     wiping: false, wiperPhase: 0, wiperLever: 0, wiperPulse: 0,
-    traffic: greenRight || arrows || lesson === 'signal' ? [] : [
+    traffic: lesson === 'etc' || lesson === 'rural' || greenRight || arrows || lesson === 'signal' ? [] : [
       { x: -laneCenter, z: 33, speed: 6.2, heading: 0 },
       { x: laneCenter, z: -31, speed: 6.6, heading: Math.PI },
       { x: -laneCenter, z: -44, speed: 6.2, heading: 0 },
     ].map(vehicle => ({ ...vehicle, driver: trafficDriver(vehicle.speed, random) })),
   };
+  if (lesson === 'etc') {
+    car.etc = (random()<.5 ? -1 : 1)*road.etc.center;
+    car.junction = {checks:Array(4).fill(null), reasons:[]};
+    car.x=0;
+    car.z=road.etc.start;
+    car.heading=0;
+  }
+  if (lesson === 'rural') {
+    car.rural = true;
+    car.junction = {checks:Array(7).fill(null), reasons:[], looking:0};
+    // Left-hand traffic: from the right in the near lane, from the left in the far lane.
+    const [first,second] = road.rural.stops;
+    car.traffic = [[first,-1,38,6.4],[second,-1,38,6.4],[second,1,50,5.6]]
+      .map(([line,side,start,cruise])=>({
+        x:-side*start, z:line-3.4-side*1.15, heading:-side*Math.PI/2,
+        route:side*3, speed:0, driver:{cruise,yields:false,emergencyGap:0,deceleration:4},
+      }));
+    car.x = -laneCenter;
+    car.z = road.rural.start;
+    car.heading = 0;
+  }
   if (arrows || lesson === 'signal') {
     const line = arrows ? arrowLine : signalLine;
     car.x = -laneCenter;
@@ -124,9 +145,9 @@ function approach(value, goal, amount) {
 }
 
 function updateStalks(car, input, dt) {
-  if (input.ShiftRight || input.ControlRight) {
+  if (input.signalCenter || input.ShiftRight || input.ControlRight) {
     const selected = input.ShiftRight ? 'left' : 'right';
-    car.signal = selected === car.signal ? null : selected;
+    car.signal = input.signalCenter || selected === car.signal ? null : selected;
     car.turnStarted = false;
     car.blinkTime = 0;
   }
@@ -170,7 +191,7 @@ export function stepDrive(car, input, dt) {
     car.keyCounter = car.lastKeySide === -side;
     car.lastKeySide = side;
   }
-  const frame = simulate(car, car.junction ? [] : parkedVehicles, input, dt);
+  const frame = simulate(car, car.junction || car.rural ? [] : parkedVehicles, input, dt);
   if (!side && car.steering === 0) car.lastKeySide = 0;
   if (car.steering === side * steeringLock || car.crashed) car.keyCounter = false;
   if (!car.crashed) {
@@ -178,7 +199,7 @@ export function stepDrive(car, input, dt) {
     advanceLesson(car, input, dt, frame);
   }
   if (car.pedestrian && car.crashed && car.junction.pedestrianHit) return;
-  if (car.light && car.curbImpact?.age === 0) {
+  if ((car.light || car.rural || car.etc) && car.curbImpact?.age === 0) {
     car.collisions++;
     car.event = '碰到路緣，本關安全項目 0 分。請鬆開踏板再調整方向。';
   } else if (car.collisions !== previous) {

@@ -61,17 +61,40 @@ function texture(size, paint) {
 function sprays(pink) {
   const colors = pink ? ['#bc6581','#e592a5','#ffbcc4','#ffdbdc','#fff1ea']
     : ['#203921','#415830','#60783a','#90a150','#b5bb77'];
-  return texture(256, (ctx, size, rand) => {
+  return texture(512, (ctx, size, rand) => {
+    ctx.scale(size/256,size/256);
     for (let i = 0; i < 46; i++) {
       const a = rand()*Math.PI*2, r = Math.sqrt(rand())*95;
-      const x = size/2 + Math.cos(a)*r, y = size/2 + Math.sin(a)*r;
-      const light = rand()*1.8 + (size-y)/89;
+      const x = 128 + Math.cos(a)*r, y = 128 + Math.sin(a)*r;
+      const light = rand()*1.8 + (256-y)/89;
       for (let j = 0; j < 56; j++) {
         const dx = (rand()-.5)*39, dy = (rand()-.5)*39;
         ctx.fillStyle = colors[THREE.MathUtils.clamp(Math.floor(light + rand() - dy/18), 0, 4)];
-        ctx.beginPath();
-        ctx.ellipse(x+dx,y+dy,2+rand()*4,1.8+rand()*2,rand()*Math.PI,0,Math.PI*2);
-        ctx.fill();
+        const angle = rand()*Math.PI;
+        if (pink) {
+          const r = 1.5+rand()*1.45;
+          for (let petal=0;petal<5;petal++) {
+            const t = angle+petal*Math.PI*2/5;
+            ctx.beginPath();
+            ctx.ellipse(x+dx+Math.cos(t)*r,y+dy+Math.sin(t)*r,r,r*.63,t,0,Math.PI*2);
+            ctx.fill();
+          }
+          ctx.fillStyle = '#c87578';
+          ctx.beginPath();
+          ctx.arc(x+dx,y+dy,r*.42,0,Math.PI*2);
+          ctx.fill();
+        } else {
+          ctx.save();
+          ctx.translate(x+dx,y+dy);
+          ctx.rotate(angle);
+          const r = 3+rand()*4;
+          ctx.beginPath();
+          ctx.moveTo(-r,0);
+          ctx.quadraticCurveTo(0,-r,r,0);
+          ctx.quadraticCurveTo(0,r*.82,-r,0);
+          ctx.fill();
+          ctx.restore();
+        }
       }
     }
   });
@@ -181,7 +204,7 @@ function fallbackSky(scene) {
   scene.add(dome);
 }
 
-export function springScene(scene, renderer, street, car, materials, sky) {
+export function springScene(scene, renderer, street, car, materials, sky, rural=false) {
   if (sky) {
     scene.background = sky;
     scene.backgroundIntensity = .68;
@@ -209,8 +232,10 @@ export function springScene(scene, renderer, street, car, materials, sky) {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
 
-  addCanopyShade(scene);
-  fallenPetals(scene);
+  if (!rural) {
+    addCanopyShade(scene);
+    fallenPetals(scene);
+  }
   scene.updateMatrixWorld(true);
   const maps = new Map();
   const finished = new Set();
@@ -229,8 +254,10 @@ export function springScene(scene, renderer, street, car, materials, sky) {
       for (let i=0; i<vertices.count; i++) {
         if (i%4 === 0) tint = .65+random()*.54;
         point.fromBufferAttribute(vertices,i).applyMatrix4(mesh.matrixWorld);
-        const light = tint * THREE.MathUtils.clamp(.25+point.y*.54,.38,1);
-        colors.setXYZ(i,light,light,light);
+        // Warmer sunlit tips and cooler, shaded pockets between boughs.
+        const sun = THREE.MathUtils.clamp((point.y-1.8)*.34,0,1);
+        const light = tint * (THREE.MathUtils.clamp(.34+point.y*.29,.36,.72)+.34*sun);
+        colors.setXYZ(i,light*(.94+.11*sun),light,light*(1.04-.09*sun));
       }
       mesh.geometry.setAttribute('color',colors);
       mesh.material = new THREE.MeshBasicMaterial({

@@ -194,6 +194,22 @@ export function signalCrossing(asphalt, wide=false, multilane=false, opposing=fa
   return {group,update};
 }
 
+function ruralSignage(scene) {
+  const [marking, sign] = road.rural.stops;
+  // Text follows the driver's line of sight, with 止 farthest from the car.
+  [...'止まれ'].forEach((letter,i) => {
+    const glyph = new THREE.Mesh(new THREE.PlaneGeometry(1.24,1.94),
+      surfaceLabel(letter,{width:192,height:192,font:163}));
+    glyph.rotation.x = -Math.PI/2;
+    glyph.position.set(-road.laneWidth/2,.018,marking+1.75+i*2);
+    scene.add(glyph);
+  });
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(.61,.24),
+    surfaceLabel('止まれ',{font:76}));
+  label.position.set(-road.laneWidth-.47,2.57,sign+.018);
+  scene.add(label);
+}
+
 function addSignage(scene) {
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.27), surfaceLabel('止まれ', { font: 64 }));
   sign.rotation.y = -Math.PI / 2;
@@ -307,7 +323,87 @@ function setupCabin(car) {
   };
 }
 
-export async function createScene(container, wide=false, multilane=false) {
+// Advance and fork signs share textures and geometry.
+function forkSigns(scene) {
+  const {fork,signOffsets}=road.etc;
+  for (const [side,name,roman] of [[-1,'名護','Nago'],[1,'那覇','Naha']]) {
+    const canvas=Object.assign(document.createElement('canvas'),{width:1024,height:480});
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#006746';
+    ctx.fillRect(0,0,1024,480);
+    ctx.strokeStyle=ctx.fillStyle='#ffffff';
+    ctx.lineWidth=12;
+    ctx.strokeRect(14,14,996,452);
+    ctx.textAlign='center';
+    ctx.font='bold 190px sans-serif';
+    ctx.fillText(name,512-side*150,243);
+    ctx.font='bold 105px sans-serif';
+    ctx.fillText(roman,512-side*150,378);
+    ctx.translate(512+side*300,240);
+    ctx.scale(side,1);
+    ctx.beginPath();
+    ctx.moveTo(-108,120);
+    ctx.lineTo(104,-92);
+    ctx.moveTo(-64,-92);
+    ctx.lineTo(104,-92);
+    ctx.lineTo(104,76);
+    ctx.lineWidth=45;
+    ctx.stroke();
+    const map=new THREE.CanvasTexture(canvas);
+    map.colorSpace=THREE.SRGBColorSpace;
+    const sign=new THREE.Mesh(new THREE.PlaneGeometry(5.6,2.625),
+      new THREE.MeshBasicMaterial({map,toneMapped:false}));
+    for (const offset of signOffsets) {
+      const board=sign.clone();
+      board.position.set(side*2.84,5.45,fork+offset+.17);
+      scene.add(board);
+    }
+  }
+}
+
+// Both boards and the moving arm follow the same lane selection on each reset.
+function tollEquipment(scene) {
+  forkSigns(scene);
+  const {entry, center, bar} = road.etc;
+  function panel(text, color, width, height) {
+    const group = new THREE.Group();
+    const back = new THREE.Mesh(new THREE.BoxGeometry(width,height,.16),
+      new THREE.MeshBasicMaterial({color,toneMapped:false}));
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(width*.96,height*.86),
+      surfaceLabel(text,{width:512,height:160,font:120}));
+    face.position.z=.09;
+    group.add(back,face);
+    scene.add(group);
+    return group;
+  }
+  const dedicated=panel('ETC専用', '#702da4',4.4,1.46);
+  const general=panel('一般', '#067351',4.4,1.46);
+  const speed=panel('20 km/h 以下','#532786',3.8,.72);
+  const status=panel('通行可','#007c58',1.15,.55);
+  const arm = new THREE.Group();
+  const red=new THREE.MeshBasicMaterial({color:'#e53226'});
+  const white=new THREE.MeshBasicMaterial({color:'#fff9e7'});
+  const segment=new THREE.BoxGeometry(.38,.16,.12);
+  for(let i=0;i<9;i++){
+    const stripe=new THREE.Mesh(segment,i%2 ? white : red);
+    stripe.position.x=-(i+.5)*.38;
+    arm.add(stripe);
+  }
+  scene.add(arm);
+  return state=>{
+    const lane=state.etc;
+    dedicated.position.set(lane,4.58,entry-.6);
+    general.position.set(-lane,4.58,entry-.6);
+    speed.position.set(lane,3.44,entry-.6);
+    arm.position.set(lane+center-.62,1.02,bar);
+    status.position.set(lane+center,2.62,bar+1.3);
+    status.visible=state.junction.entered;
+    arm.rotation.z=status.visible ? -1.48*THREE.MathUtils.smoothstep(entry-state.z,4,9) : 0;
+  };
+}
+
+export async function createScene(container, wide=false, multilane=false, rural=false, etc=false) {
+  const standalone=rural || etc;
   const scene = new THREE.Scene();
   // Keep the side view consistent, limiting vertical zoom on narrow screens.
   const halfWidth = Math.tan(THREE.MathUtils.degToRad(47));
@@ -319,9 +415,9 @@ export async function createScene(container, wide=false, multilane=false) {
   container.append(renderer.domElement);
 
   const loader = new GLTFLoader();
-  const streetAsset = multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
+  const streetAsset = etc ? 'etc' : rural ? 'rural' : multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
   const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
-    loader.loadAsync(`/assets/${streetAsset}.glb?v=street-2`),
+    loader.loadAsync(`/assets/${streetAsset}.glb?v=${etc ? 'fork-2' : 'street-3'}`),
     loader.loadAsync('/assets/kei-car.glb?v=cockpit-1'),
     loadSurfaces(),
     renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
@@ -329,16 +425,18 @@ export async function createScene(container, wide=false, multilane=false) {
   ]);
   const car = vehicle.scene;
   scene.add(street.scene, car);
-  springScene(scene, renderer, street.scene, car, materials, sky);
-  if (!wide) addSignage(scene);
-  addHorizon(scene);
-  captureStreet(scene, renderer, car, wide ? 0 : road.lotRight, road.drivewayZ);
+  springScene(scene, renderer, street.scene, car, materials, sky, standalone);
+  if (rural) ruralSignage(scene);
+  else if (!wide && !etc) addSignage(scene);
+  if (!standalone) addHorizon(scene);
+  captureStreet(scene, renderer, car, wide || standalone ? 0 : road.lotRight, road.drivewayZ);
   let asphalt;
   street.scene.traverse(mesh => {
     if (mesh.material?.name?.startsWith('Asphalt')) asphalt = mesh.material;
   });
-  const crossing = signalCrossing(asphalt,wide,multilane);
-  scene.add(crossing.group);
+  const toll = etc ? tollEquipment(scene) : null;
+  const crossing = standalone ? null : signalCrossing(asphalt,wide,multilane);
+  if (crossing) scene.add(crossing.group);
   const opposite = wide ? signalCrossing(asphalt,true,multilane,true) : null;
   if (opposite) {
     const pivot = new THREE.Group();
@@ -346,10 +444,10 @@ export async function createScene(container, wide=false, multilane=false) {
     pivot.add(opposite.group);
     scene.add(pivot);
   }
-  const colors = ['#596b77', '#a3ac99', '#8c4e43'];
+  const colors = etc ? [] : ['#596b77', '#a3ac99', '#8c4e43'];
   if (wide) colors.push('#d7a04b');
   if (multilane) colors.push('#e3ded2','#717d8b','#913f34','#f1eee6','#2f5057');
-  const template = trafficModel(car);
+  const template = etc ? null : trafficModel(car);
   const traffic = colors.map((color) => otherCar(template, color));
   const brakeLights = traffic.map(model => {
     const lamps = [];
@@ -363,8 +461,8 @@ export async function createScene(container, wide=false, multilane=false) {
     });
     return lamps;
   });
-  scene.add(...traffic);
-  for (const [index, { x, z, heading }] of (wide ? [] : parkedVehicles).entries()) {
+  if (traffic.length) scene.add(...traffic);
+  for (const [index, { x, z, heading }] of (wide || standalone ? [] : parkedVehicles).entries()) {
     const parked = otherCar(template, ['#adb5bb', '#845240'][index]);
     parked.position.set(x, 0.018, z);
     parked.rotation.y = heading;
@@ -418,16 +516,17 @@ export async function createScene(container, wide=false, multilane=false) {
   const wheel = car.getObjectByName('SteeringWheel');
   const seat = car.getObjectByName('DriverEye')?.position ?? new THREE.Vector3(0.327, 1.35, 0.31);
   function render(state, glance = 0) {
+    toll?.(state);
     updateCabin(state);
     walkers.forEach((update,i)=>update(state.pedestrians[i],state.light.elapsed));
     wheel.rotation.y = THREE.MathUtils.degToRad(state.steering);
     positionCockpit(car, camera, seat, state, glance);
-    crossing.update(state.light);
+    crossing?.update(state.light);
     opposite?.update(state.light);
     const vehicles = multilane ? state.traffic.concat(state.crossTraffic) : state.traffic;
     traffic.forEach((model,i) => {
       const v=vehicles[i];
-      model.visible=Boolean(v && Math.abs(v.z)<115 && Math.abs(v.x)<79);
+      model.visible=Boolean(v && Math.abs(v.z)<115 && Math.abs(v.x)<(rural ? 51 : 79));
     });
     for (const [index, vehicle] of vehicles.entries()) {
       traffic[index].position.set(vehicle.x, 0.018, vehicle.z);

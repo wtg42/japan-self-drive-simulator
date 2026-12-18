@@ -1,6 +1,6 @@
 // Marshal the per-lesson snapshot to src/lesson.rs. Never retain a Wasm view
 // across frames: either vehicle buffer may grow when a new wave arrives.
-import {simulation, trafficDriver} from './drive-engine.js';
+import {simulation, trafficDriver, road} from './drive-engine.js';
 const engine = simulation?.exports;
 const phases = ['red','green','yellow','flashing'];
 const arrows = [null,'straight','right'];
@@ -52,10 +52,32 @@ const messages = [
   '與行人碰撞，練習結束。',
   '未通過・黃燈煞停時車頭已越過停止線。',
   '未通過・黃燈亮起時仍可安全停車。',
+  '已超過 30 km/h，請減速。速限項目不計分。',
+  '未在線前停滿 3 秒，請繼續練習。',
+  '已停滿 3 秒。請保持停車，用 Q、E 查看左右。',
+  '未在停滿 3 秒後分別查看左右。',
+  '橫向來車還沒通過就越過停止線。',
+  '進入了一般車道。請停車洽詢站務人員，切勿倒車。',
+  '進入 ETC 車道前未降至 20 km/h 以下。',
+  '在收費車道內超過 20 km/h。',
+  '離開收費站後請保持原車道直行。',
+  'ETC 感應成功，確認欄杆開啟再通過。',
+  '前方 150 公尺分岔，兩側匝道皆可通行。',
 ];
 
+function targetLine(car) {
+  if (car.etc) {
+    const {entry,exit,straightEnd,fork}=road.etc;
+    if (car.stage<2) return car.stage===0 ? entry : exit;
+    if (car.junction.checks[3]===null) return straightEnd;
+    return fork;
+  }
+  if (car.rural) return road.rural.stops[car.stage] ?? road.rural.finish;
+  return car.light?.line ?? 0;
+}
+
 export function lineDistance(car) {
-  return engine.line_distance(car.z,car.light.line,car.heading);
+  return engine.line_distance(car.z,targetLine(car),car.heading);
 }
 
 export function mergePending(car) {
@@ -143,7 +165,7 @@ function syncCrossing(car,s) {
 // final pose and road layout with Rust without copying either a second time.
 export function advanceLesson(car,input,dt,frame) {
   const {junction:j,light}=car;
-  const id = car.pedestrian ? 4 : j ? 3 : light?.route ? 2 : light ? 1 : 0;
+  const id = car.etc ? 6 : car.rural ? 5 : car.pedestrian ? 4 : j ? 3 : light?.route ? 2 : light ? 1 : 0;
   const vehicles = trackedCars(car,frame.traffic);
   const ptr = engine.lesson_traffic(vehicles.length,frame.parked);
   const state = engine.lesson_state();
@@ -164,9 +186,9 @@ export function advanceLesson(car,input,dt,frame) {
     car.crossedCenter,turns.indexOf(car.turn),car.farGap,light?.elapsed??0,phases.indexOf(light?.phase),
     arrows.indexOf(light?.arrow??null),light?.yellowEntry ? 2 : arrows.indexOf(light?.entryArrow??null),
     j?.looking??0,j?.recent??0,j?.entered??false,j?.unsafe??false,j?.committed??light?.committed??false,
-    j?.secondWave??false,light?.line??0,failures(car)]);
+    j?.secondWave??false,targetLine(car),failures(car)]);
   if (j) for (let i=0;i<j.checks.length;i++) s[21+i]=j.checks[i]??-1;
-  engine.advance_lesson(id,dt,!!input.lookLeft,!!input.lookRight,car.signal==='right');
+  engine.advance_lesson(id,dt,!!input.lookLeft,!!input.lookRight,car.signal==='right',car.etc??0);
   car.stage=s[0]; car.stopped=s[1]; car.leftDistance=s[2];
   if (s[37]) car.event=messages[s[37]];
   if (!light) {

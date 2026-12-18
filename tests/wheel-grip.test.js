@@ -147,6 +147,48 @@ test('left button locks the initial control until release or cancellation', () =
     assert.equal(captured,false);
   }
   assert.equal(presses.length,4);
+  for (const end of ['pointercancel','lostpointercapture']) {
+    send('pointerdown',900,300);
+    send(end,900,300);
+    send('pointerup',900,300);
+  }
+  for (const x of [200,center]) {
+    send('pointerdown',x,300);
+    send('pointerup',x,300);
+  }
+  send('pointerdown',900,300);
+  send('pointermove',center,300);
+  send('pointerup',900,300);
+  assert.equal(presses.length,4);
+  send('pointerdown',900,300);
+  send('pointermove',902,301);
+  assert.equal(presses.length,4);
+  send('pointerup',902,301);
+  assert.deepEqual(presses.slice(4),['signalCenter']);
+});
+
+test('centering the signal stalk cancels either blinker and stays neutral on another click',()=>{
+  for (const key of ['ShiftRight','ControlRight']) {
+    const car=driving.createDrive();
+    car.steering=key==='ShiftRight'?120:-120;
+    const step=input=>driving.stepDrive(car,input,1/30);
+    step({[key]:true});
+    step({});
+    step({});
+    step({});
+    assert.ok(car.blinkOn && car.turnStarted && Math.abs(car.signalLever)===1);
+    step({signalCenter:true});
+    assert.equal(car.signal,null);
+    assert.equal(car.blinkOn,false);
+    assert.equal(car.turnStarted,false);
+    step({});
+    step({});
+    step({});
+    assert.equal(car.signalLever,0);
+    step({signalCenter:true});
+    assert.equal(car.signal,null);
+    assert.equal(car.wiping,false);
+  }
 });
 
 test('only the driver keeps the detailed dash, stalks and wheel switches',()=>{

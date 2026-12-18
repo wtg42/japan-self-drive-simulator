@@ -3,6 +3,8 @@
 mod lesson;
 use std::cell::RefCell;
 
+const ETC: u32 = 10;
+const RURAL: u32 = 9;
 const W: f64 = 0.78;
 const L: f64 = 1.8;
 const LOCK: f64 = 540.;
@@ -20,7 +22,39 @@ fn approach(value: f64, goal: f64, amount: f64) -> f64 {
 }
 
 #[derive(Default)]
+struct Toll {
+    entry: f64,
+    exit: f64,
+    center: f64,
+    half_width: f64,
+    straight_end: f64,
+    fork: f64,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn configure_toll(
+    entry: f64,
+    exit: f64,
+    center: f64,
+    half_width: f64,
+    straight_end: f64,
+    fork: f64,
+) {
+    FRAME.with_borrow_mut(|f| {
+        f.road.toll = Toll {
+            entry,
+            exit,
+            center,
+            half_width,
+            straight_end,
+            fork,
+        }
+    });
+}
+
+#[derive(Default)]
 struct Road {
+    toll: Toll,
     lane: f64,
     exit: f64,
     width: f64,
@@ -33,7 +67,23 @@ struct Road {
 }
 
 impl Road {
-    fn contains(&self, x: f64, z: f64, branch: f64, junction: u32) -> bool {
+    fn contains(&self, pose: Pose, branch: f64, junction: u32) -> bool {
+        let Pose { x, z, heading } = pose;
+        if junction == ETC {
+            let p = &self.toll;
+            let width = heading.cos().abs() * W + heading.sin().abs() * L;
+            let depth = heading.cos().abs() * L + heading.sin().abs() * W;
+            let in_plaza = z - depth <= p.entry && z + depth >= p.exit;
+            // The fork is the finish line. Block its center island before
+            // scoring, using the toll lanes' width at the mouth of each ramp.
+            let divided = in_plaza || z - depth <= p.fork;
+            return z < self.start - depth
+                && x.abs() + width < p.center + p.half_width
+                && (!divided || x.abs() - width > p.center - p.half_width);
+        }
+        if junction == RURAL {
+            return x.abs() < self.lane - W && z > self.end + L && z < self.start - L;
+        }
         if junction > 0 {
             let extra = if junction >= 4 { 3. } else { 0. };
             return (x.abs() < 4.5 + extra - W && z.abs() < 100. - L)
@@ -139,6 +189,7 @@ extern "C" fn configure(
 ) {
     FRAME.with_borrow_mut(|f| {
         f.road = Road {
+            toll: Toll::default(),
             lane,
             exit,
             width,
@@ -371,6 +422,17 @@ impl Vehicle {
         // a vehicle already in motion continues through the intersection.
         if self.route.abs() == 3. {
             let old = self.speed;
+            if phase == RURAL {
+                // Each pair starts together when the student's nose enters its stop zone.
+                let line = self.pose.z + 3.4 + sign * 1.15;
+                if old > 0. || player.pose.z - L <= line + 2. {
+                    self.speed = self.cruise;
+                }
+                self.action = Action::Cruise as u8 as f64;
+                let mut next = self.pose;
+                next.x += sign * self.speed * dt;
+                return next;
+            }
             if matches!(phase, 3 | 5) || old > 0. {
                 self.speed = approach(old, self.cruise, dt * 1.7);
             }
@@ -554,7 +616,7 @@ impl Player {
         signal_lesson: bool,
         dt: f64,
     ) {
-        let limit = if signal_lesson {
+        let limit = if signal_lesson || junction == RURAL || junction == ETC {
             40. / 3.6
         } else if stage < 2 && junction == 0 {
             3.65
@@ -569,7 +631,9 @@ impl Player {
             _ if bouncing => 0.,
             4 => approach(self.speed, 0., SERVICE_BRAKE * dt),
             3 => approach(self.speed, 0., 13. * dt),
-            2 if self.speed <= 0. => approach(self.speed, -2., 2. * dt),
+            2 if self.speed <= 0. && (junction != ETC || stage == 0) => {
+                approach(self.speed, -2., 2. * dt)
+            }
             1 => {
                 let pressure = ((self.throttle + dt / 2.) / 0.75).min(1.);
                 self.throttle = (self.throttle + dt).min(0.75);
@@ -617,15 +681,15 @@ impl Player {
                 .pose
                 .before_contact(next, |p| p.intersects(cars[i].pose, 0.));
             self.impact(i);
-        } else if road.contains(next.x, next.z, branch, junction) {
+        } else if road.contains(next, branch, junction) {
             self.pose = next;
         } else if bouncing {
             // A second edge at a corner must not start another bounce.
             self.rebound = 0.;
-        } else if self.speed != 0. && road.contains(self.pose.x, self.pose.z, branch, junction) {
+        } else if self.speed != 0. && road.contains(self.pose, branch, junction) {
             self.pose = self
                 .pose
-                .before_contact(next, |p| !road.contains(p.x, p.z, branch, junction));
+                .before_contact(next, |p| !road.contains(p, branch, junction));
             self.curb = self.speed;
             let distance = (0.025 + self.speed.abs() * 0.025).min(0.16);
             self.rebound = -self.speed.signum() * (2. * 9. * distance).sqrt();
@@ -674,8 +738,9 @@ extern "C" fn step(
         };
         // 4 holds opposing traffic until the approach trigger, 5 releases both lanes.
         if phase > 0 {
-            if phase != 4 {
+            if phase != 4 && phase != ETC {
                 let signal = match phase {
+                    RURAL => RURAL,
                     5 => 1,
                     6 => 3,
                     7 => 4, // Opposing stop, cross street still red.

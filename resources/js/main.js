@@ -70,14 +70,72 @@ const greenRight = {
   ],
   tip:'時差式號誌', advice:'本關對向先轉紅，我方仍亮圓形綠燈。這段時間仍可能有車正在通過。別只看眼前的空位，確認下一輛車的距離和斑馬線兩端。紅燈時在線前等候。若已在路口內等右轉，確認安全後儘速駛離。',
 };
-const lessons = [parking, signal, arrowStraight, rightTurn, greenRight];
+const rural = {
+  id:'rural', title:'鄉間小路', heading:'沒有速限牌，該開多快？',
+  intro:'靠左直行，限速 30 km/h。兩處路口各停穩 3 秒，再用 Q、E 查看左右，禮讓橫向來車。',
+  description:'在白線前 2 公尺內停穩 3 秒，再分別按住 Q、E 看兩側。第一處有單向來車，第二處雙向來車會錯開通過。',
+  items:[
+    ['第一處・地面「止まれ」','靠左，在第一條白線前 2 公尺內停穩 3 秒。'],
+    ['第一處・查看左右','停滿 3 秒後保持靜止，分別按住 Q、E 看左右。'],
+    ['第一處・禮讓來車','等右方來車完全通過，再越過白線。'],
+    ['第二處・路旁「止まれ」','看見紅色倒三角標誌，在第二條白線前 2 公尺內停穩 3 秒。'],
+    ['第二處・再次查看左右','停滿 3 秒後保持靜止，再用 Q、E 確認兩側。'],
+    ['第二處・禮讓雙向來車','兩車會錯開抵達，等兩車完全通過再越線。'],
+    ['全程遵守速限','從起點到終點，時速不超過 30 公里。'],
+  ],
+  tip:'再看一次遠側車道', advice:'第一輛車通過後，另一側可能還有來車。停滿 3 秒是本關的練習要求，起步前仍要確認安全。',
+};
+const etc = {
+  id:'etc', title:'高速入口・ETC', heading:'過了 ETC，往名護還是那霸？',
+  intro:'沖繩自動車道 E58 模擬入口。進 ETC 前降至 20 km/h 以下，出站直行後有 150 公尺可加速、選道，進入任一匝道即結算。',
+  description:'從收費站前約 75 公尺起步。找紫色「ETC専用」，提早對準車道，減速徐行，確認欄杆開啟再通過。出站後先直行，再看綠色指示牌，自由選擇往名護或那霸。',
+  items:[
+    ['辨認 ETC 專用道','依上方看板選道，在分隔島前完成對正。'],
+    ['進站前減速','車頭進入分隔島區時，時速不超過 20 公里。'],
+    ['低速通過收費站','確認欄杆開啟，車尾離開分隔島前維持 20 km/h 以下。'],
+    ['出站保持直行','出站後先沿原車道直行，待提示選道再移動。'],
+  ],
+  tip:'沖繩自動車道 E58', advice:'往名護是北上（日文「下り」），往那霸是南下（日文「上り」）。注意看板上那霸寫作「那覇」。本關為模擬配置，實際交流道請依現場標示行駛。',
+};
+const lessons = [parking, signal, arrowStraight, rightTurn, greenRight, rural, etc];
 const isJunction = item => item === rightTurn || item === greenRight;
-const numbers = ['01','02','03 A','03 B','04'];
+const numbers = ['01','02','03 A','03 B','04','05','06'];
 let lesson = lessons.find(item => item.id === lessonFromSearch(location.search));
 const phases = {red:'紅燈',green:'綠燈',yellow:'黃燈'};
 
 function updateSignalHud() {
   const light = car.light;
+  if (car.etc) {
+    signalHud.hidden = mode !== 'driving';
+    if (signalHud.hidden) return;
+    const fast = car.stage<2 && Math.abs(car.speed)*3.6>20;
+    const status = car.stage===0 ? '進站前降至 20 km/h 以下'
+      : car.stage===1 ? (car.junction.entered ? '感應成功 · 徐行通過' : '徐行 · 注意欄杆') : car.junction.checks[3]===null ? '出站直行'
+      : '距分岔 · 兩側皆可';
+    signalHud.dataset.phase = fast ? 'overspeed' : 'passed';
+    signalHud.children[1].textContent = '';
+    const text = car.stage===1 ? (fast ? '超過 20 km/h · 請減速' : status)
+      : status+' · '+Math.max(0,lineDistance(car)).toFixed(0)+' m';
+    if (signalHud.lastElementChild.textContent!==text) signalHud.lastElementChild.textContent=text;
+    return;
+  }
+  if (car.rural) {
+    signalHud.hidden = mode !== 'driving';
+    if (signalHud.hidden) return;
+    const distance = lineDistance(car);
+    const fast = Math.abs(car.speed)*3.6>30;
+    const target = car.stage===2 ? '終點' : '停止線';
+    const status = car.stopped===3
+      ? (car.lookedLeft && car.lookedRight ? '已查看左右 · 留意來車'
+        : [!car.lookedLeft && 'Q 看左', !car.lookedRight && 'E 看右'].filter(Boolean).join(' · '))
+      : car.stopped>0 ? `停穩 ${Math.floor(car.stopped*10)/10} / 3 秒`
+      : `${target} ${Math.max(0,distance).toFixed(1)} m`;
+    signalHud.dataset.phase = fast ? 'overspeed' : 'passed';
+    signalHud.children[1].textContent = '';
+    const text = `${fast ? '超速' : '限速'} 30 km/h · ${status}`;
+    if (signalHud.lastElementChild.textContent !== text) signalHud.lastElementChild.textContent = text;
+    return;
+  }
   const hidden = !light || mode !== 'driving';
   if (signalHud.hidden !== hidden) signalHud.hidden = hidden;
   if (hidden) return;
@@ -236,7 +294,7 @@ function selectLesson(selected) {
   if (!render || !selected || lesson === selected) return;
   const url = new URL(location.href);
   url.searchParams.set('lesson', selected.id);
-  if (isJunction(lesson) || isJunction(selected)) {
+  if (lesson===etc || selected===etc || lesson===rural || selected===rural || isJunction(lesson) || isJunction(selected)) {
     location.assign(url);
     return;
   }
@@ -254,12 +312,12 @@ function displayLesson() {
   find('title').nextElementSibling.textContent = lesson.intro;
   find('lesson-title').textContent = lesson.title;
   find('safety').querySelector('strong').textContent = isSignal ? '全程無碰撞（含路緣）' : '全程無碰撞';
-  document.querySelector('.scene-chip').lastChild.textContent = isJunction(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
+  document.querySelector('.scene-chip').lastChild.textContent = lesson===etc ? '高速入口・ETC 卡已插入' : lesson===rural ? '田間道路・靠左直行' : isJunction(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
   document.querySelector('.tip strong').textContent = lesson.tip;
   document.querySelector('.tip p').textContent = lesson.advice;
   find('objectives').replaceChildren(...lesson.items.map(()=>template.cloneNode(true)));
   objectives = [...find('objectives').children];
-  find('objectives').classList.toggle('checklist',isJunction(lesson));
+  find('objectives').classList.toggle('checklist',Boolean(car.junction));
   objectives.forEach((item,i) => {
     item.querySelector('h3').textContent = lesson.items[i][0];
     item.querySelector('p').textContent = lesson.items[i][1];
@@ -365,7 +423,7 @@ function frame(time) {
     const lookedRight = car.lookedRight;
     stepDrive(car, input, dt);
     if (car.event) message(car.event);
-    else if (lookedLeft !== car.lookedLeft || lookedRight !== car.lookedRight) {
+    else if (!car.rural && (lookedLeft !== car.lookedLeft || lookedRight !== car.lookedRight)) {
       if (car.lookedLeft && car.lookedRight) message('已確認左右。左轉看近側，右轉等雙向都有空檔。');
       else if (car.lookedLeft) message('已看左，接著看右。');
       else message('已看右，接著看左。');
@@ -379,8 +437,11 @@ function frame(time) {
       const points = lessonPoints(car);
       const missed = [...lesson.items.map(([title])=>title),'全程無碰撞'].filter((_,i)=>points[i]===0);
       const untested = points.filter(p=>p===null).length;
-      const summary = missed.length ? `未通過「${missed.join('」、「')}」。` : '全部項目通過。';
-      if (car.junction.blocked) {
+      const route = car.etc && points[0]===1 ? (car.x<0 ? '已進入名護方向匝道。' : '已進入那霸方向匝道。') : '';
+      const summary = route + (missed.length ? `未通過「${missed.join('」、「')}」。` : '全部項目通過。');
+      if (car.etc && points[0]===0) {
+        showOverlay('誤入一般車道',car.junction.reasons[0],'再練習一次 →','選道未通過');
+      } else if (car.junction.blocked) {
         showOverlay('阻擋橫向來車，未通過', car.junction.reasons[4], '再練習一次 →','路口未淨空');
       } else showOverlay(car.junction.pedestrianHit ? '與行人碰撞' : car.crashed ? '碰撞，練習結束' : '練習結果', summary, '再練習一次 →',
         `通過 ${lessonScore(car)} 項 · 未通過 ${missed.length} 項 · 未測 ${untested} 項`);
@@ -451,7 +512,7 @@ try {
   displayLesson();
   showOverlay(lesson.title, lesson.description, '載入街景…');
   updateProgress();
-  render = await createScene(find('scene'), Boolean(car.junction), lesson === greenRight);
+  render = await createScene(find('scene'), isJunction(lesson), lesson === greenRight, lesson === rural, lesson === etc);
   lessonButtons.forEach(button => { button.disabled = false; });
   start.disabled = false;
   start.textContent = '開始練習 →';

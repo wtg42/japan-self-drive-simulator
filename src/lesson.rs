@@ -60,6 +60,17 @@ enum Event {
     HitWalker,
     StoppedBeyond,
     UnsafeAmber,
+    RuralSpeed,
+    RuralMiss,
+    RuralStopped,
+    RuralLook,
+    RuralYield,
+    TollWrong,
+    TollEntry,
+    TollSpeed,
+    TollExit,
+    TollOpen,
+    TollChoose,
 }
 use Event::*;
 
@@ -325,6 +336,110 @@ impl Lesson {
             } else if lateral <= W - 0.1 {
                 self.fail(OffLane);
             }
+        }
+    }
+
+    fn toll(&mut self, t: &Tick, lane: f64) {
+        let plaza = &t.road.toll;
+        let pose = t.p.pose;
+        let depth = t.p.forward_z.abs() * L + t.p.forward_x.abs() * W;
+        let front = pose.z - depth;
+        let slow = t.p.speed.abs() <= 20. / 3.6;
+        let aligned = (pose.x - lane).abs() + t.edge() <= plaza.half_width;
+        if self.stage == 0. && front <= plaza.entry {
+            self.assess(0, aligned, TollWrong);
+            if !aligned {
+                self.stage = 3.;
+                return;
+            }
+            self.assess(1, slow, TollEntry);
+            self.stage = 1.;
+        }
+        if self.stage == 1. {
+            if self.entered == 0. && pose.z <= plaza.entry - 4. {
+                self.entered = 1.;
+                self.notify(TollOpen);
+            }
+            if pose.z + depth < plaza.exit {
+                self.assess(2, true, TollSpeed);
+                self.stage = 2.;
+            } else if !slow {
+                self.assess(2, false, TollSpeed);
+            }
+        }
+        if self.stage == 2. {
+            if front > plaza.straight_end {
+                if !aligned || t.p.forward_z > -0.94 {
+                    self.assess(3, false, TollExit);
+                }
+                return;
+            }
+            if self.checks[3] < 0. {
+                self.assess(3, true, TollExit);
+                self.notify(TollChoose);
+            }
+            if front <= plaza.fork {
+                self.stage = 3.;
+            }
+        }
+    }
+
+    fn rural(&mut self, t: &Tick, d: f64, cars: &[Traffic]) {
+        if t.p.speed.abs() > 30. / 3.6 {
+            self.assess(6, false, RuralSpeed);
+        }
+        if self.stage == 2. {
+            if d <= 0. {
+                self.assess(6, true, RuralSpeed);
+                self.stage = 3.;
+            }
+            return;
+        }
+        let first = self.stage as usize * 3;
+        if d < 0. {
+            // Only traffic at this crossing counts. Its rear must clear our path.
+            let clear = cars
+                .iter()
+                .filter(|v| (v.z - self.line).abs() < 6.)
+                .all(|v| (v.x - t.p.pose.x) * v.route.signum() > L + t.edge());
+            self.assess(first, false, RuralMiss);
+            self.assess(first + 1, false, RuralLook);
+            self.assess(first + 2, clear, RuralYield);
+            self.stage += 1.;
+            self.stopped = 0.;
+            self.left = 0.;
+            self.right = 0.;
+            self.looking = 0.;
+            return;
+        }
+        let stopped = d <= 2.
+            && t.p.speed == 0.
+            && t.p.rebound == 0.
+            && t.p.forward_z < -0.94
+            && t.p.pose.x + t.edge() <= 0.;
+        if self.checks[first] < 0. {
+            self.stopped = if stopped { self.stopped + t.dt } else { 0. };
+            if self.stopped >= 3. - 1e-9 {
+                self.stopped = 3.;
+                self.assess(first, true, RuralMiss);
+                self.notify(RuralStopped);
+            }
+            return;
+        }
+        // Signed continuous dwell, so a key tap or pressing Q+E cannot count.
+        self.looking = match (stopped, t.look_left, t.look_right) {
+            (true, true, false) => self.looking.max(0.) + t.dt,
+            (true, false, true) => self.looking.min(0.) - t.dt,
+            _ => 0.,
+        };
+        if self.looking >= 0.25 - 1e-9 {
+            self.left = 1.;
+        }
+        if self.looking <= -0.25 + 1e-9 {
+            self.right = 1.;
+        }
+        if self.left != 0. && self.right != 0. {
+            self.assess(first + 1, true, RuralLook);
         }
     }
 
@@ -757,7 +872,14 @@ extern "C" fn line_distance(z: f64, line: f64, heading: f64) -> f64 {
 
 // Called immediately after step, before another player can replace FRAME.
 #[unsafe(no_mangle)]
-extern "C" fn advance_lesson(id: u32, dt: f64, look_left: bool, look_right: bool, indicator: bool) {
+extern "C" fn advance_lesson(
+    id: u32,
+    dt: f64,
+    look_left: bool,
+    look_right: bool,
+    indicator: bool,
+    lane: f64,
+) {
     FRAME.with_borrow(|f| {
         STATE.with_borrow_mut(|s| {
             TRAFFIC.with_borrow_mut(|cars| {
@@ -775,6 +897,8 @@ extern "C" fn advance_lesson(id: u32, dt: f64, look_left: bool, look_right: bool
                     1 | 2 => s.straight(&t, d, id == 2),
                     3 => s.arrow_right(&t, d, cars),
                     4 => s.green_right(&t, d, cars),
+                    5 => s.rural(&t, d, cars),
+                    6 => s.toll(&t, lane),
                     _ => unreachable!(),
                 }
             })
