@@ -101,14 +101,14 @@ def tiled_roof(x, h, z, a, b, tile):
                                 face = (p-3,p,p+1,p-2)
                                 faces.append(face if side == (-1 if axis == 0 else 1) else face[::-1])
     mesh("Kawara courses",points,faces,tile,"Tile "+tile)
-    detail("Ridge cap",(x,h+rise+.065,z),(.26,.18,2*(b-hip)+.3),tile)
+    detail("Ridge cap",(x,h+rise+.065,z),(.26,.18,2*(b-hip)+.3),tile,"Tile "+tile)
     for sx in (-1,1):
         for sz in (-1,1):
             start = Vector((x+sx*a,h+.07,z+sz*b))
             end = Vector((x,h+rise+.07,z+sz*(b-hip)))
             line = end-start
             center = (start+end)/2
-            obj = detail("Hip cap",(0,0,0),(.16,.14,line.length+.09),tile)
+            obj = detail("Hip cap",(0,0,0),(.16,.14,line.length+.09),tile,"Tile "+tile)
             obj.location = (center.x,-center.z,center.y)
             obj.rotation_euler = Vector((line.x,-line.z,line.y)).to_track_quat('Y','Z').to_euler()
     detail("Eaves",(x,h-.085,z),(2*a,.14,2*b),"#493930")
@@ -160,6 +160,10 @@ def street_entry(face, sign, z, d, style):
 
 
 def street_drain(x,z,base=0):
+    marker("fixture_drain",x,z).location.z = base
+
+
+def build_drain(x=0,z=0,base=0):
     detail("Drain surround",(x,base+.058,z),(.345,.012,.66),"#78756e")
     detail("Drain channel",(x,base+.065,z),(.30,.006,.61),"#403c3a")
     for i in range(-6,7):
@@ -216,13 +220,127 @@ def condenser(x,z,side):
     panel("Service label",.282,.145,.425,.145,.04,.012,"#536673")
 
 
+# Maps contain transformed collection instances in Blender, and only their
+# transforms and model keys in glTF. Both formats use the same gate/trunk pivot.
+def marker(key, x, z, rotation=0):
+    obj = bpy.data.objects.new(key, None)
+    bpy.context.collection.objects.link(obj)
+    obj.location = (x,-z,0)
+    obj.rotation_euler.z = rotation
+    obj["model"] = key
+    return obj
+
+
 def house(x, z, w, d, floors, wall, tile, detailed=True):
+    side = -1 if x < 0 else 1
+    style = (int(abs(z)//12)+2+int(side<0)) % 3
+    variant = "_far" if abs(z)>80 else ""
+    if style == 2 and detailed and abs(z-8)<42:
+        variant = "_tiles"
+    obj = marker(f"house_{floors}_{style}{variant}", side*3.07, z, pi if side>0 else 0)
+    # Keep the garden gate on the street edge and the back wall on the lot.
+    obj.scale = ((abs(x)+w/2-3.07)/(7.45+2.6-3.07), d/7.4, 1)
+    obj["wall"],obj["tile"] = wall,tile
+    return obj
+
+
+def tree(x,z,pink=False):
+    height = RANDOM.uniform(3.3,4.25)
+    rng = Random(f"placement:{x}:{z}")
+    variant = rng.randrange(3) if abs(z)<82 and abs(x)<55 else 3
+    species = "cherry" if pink else "green"
+    obj = marker(f"tree_{species}_{variant}",x,z,rng.random()*tau)
+    width = rng.uniform(.92,1.06)
+    obj.scale = (width,width,height/3.8)
+
+
+def link_models():
+    instances = [o for o in bpy.context.scene.objects if "model" in o]
+    for library, prefix in (("trees","tree_"),("houses","house_"),("fixtures","fixture_")):
+        keys = {o["model"] for o in instances if o["model"].startswith(prefix)}
+        if not keys:
+            continue
+        with bpy.data.libraries.load(str(ROOT/"assets"/f"{library}.blend"),link=True) as (src,dst):
+            if keys.difference(src.collections):
+                raise ValueError(f"Rebuild {library} before exporting this map")
+            dst.collections = sorted(keys)
+        models = {c.name:c for c in dst.collections}
+        for obj in instances:
+            if obj["model"] in models:
+                obj.instance_type = 'COLLECTION'
+                obj.instance_collection = models[obj["model"]]
+    return instances
+
+
+def model_library(name):
+    leaves.seed(101)
+    variants = []
+    def collect(key):
+        collection = bpy.data.collections.new(key)
+        for obj in list(bpy.context.collection.objects):
+            if obj.type == "MESH":
+                collection.objects.link(obj)
+                bpy.context.collection.objects.unlink(obj)
+        i = len(variants)
+        preview = marker(key,i%4*14,i//4*13)
+        preview.instance_type = 'COLLECTION'
+        preview.instance_collection = collection
+        variants.append(preview)
+
+    if name == "trees":
+        for species in ("green","cherry"):
+            for i in range(4):
+                key = f"tree_{species}_{i}"
+                build_tree(species=="cherry",key,i!=3)
+                collect(key)
+    elif name == "fixtures":
+        build_drain()
+        collect("fixture_drain")
+        for sign in (-1,1):
+            for i in range(2):
+                build_pole(0,0,sign,i)
+                collect(f"fixture_pole_{sign}_{i}")
+        build_wire_span(0,0,24)
+        collect("fixture_wires")
+        for kind in ("rural","street"):
+            build_stop_sign(0,0,kind)
+            collect(f"fixture_stop_{kind}")
+        for key,label,size,color in ROAD_FIXTURES:
+            detail(label,(0,0,0),size,color)
+            collect(key)
+    else:
+        for floors in (1,2):
+            for style,variant in ((0,""),(1,""),(2,""),(2,"_tiles"),
+                                  (0,"_far"),(1,"_far"),(2,"_far")):
+                build_house(floors,style,variant)
+                for obj in bpy.context.collection.objects:
+                    if obj.type == "MESH":
+                        obj.location.x += 3.07
+                collect(f"house_{floors}_{style}{variant}")
+
+    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/"assets"/f"{name}.blend"),compress=True)
+    # Unpack only for the library GLB, grouping by variant as well as material.
+    for root in variants:
+        collection = root.instance_collection
+        root.instance_type = 'NONE'
+        root.instance_collection = None
+        root.location = (0,0,0)
+        bpy.context.scene.collection.children.link(collection)
+        for obj in collection.objects:
+            obj.parent = root
+    groups = {}
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH":
+            groups.setdefault((obj.active_material,obj.parent),[]).append(obj)
+    merge_street(groups)
+    bpy.ops.export_scene.gltf(filepath=str(ROOT/"public"/"assets"/f"{name}.glb"),export_format="GLB")
+
+
+def build_house(floors,style,variant):
+    x,z,w,d = -7.45,0,5.2,7.4
+    wall,tile = "#ffffff","#ffffff"
     h = floors * 2.55 + 0.28
-    sign = 1 if x < 0 else -1
-    face = x + sign*w/2
-    # Stable variation independent of the foliage and traffic random streams.
-    style = (int(abs(z)//12) + 2 + int(sign>0)) % 3
-    nearby = abs(z) <= 80
+    sign, face, nearby = 1, x+w/2, variant != "_far"
     wood, trim = ("#594137", "#996441", "#493930")[style], "#403c3a"
     def front(name, offset, y, dz, depth, height, width, shade, material=None):
         return detail(name,(face+sign*offset,y,z+dz),(depth,height,width),shade,material)
@@ -237,7 +355,7 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
         dz = 0 if style == 0 else b*.34
         for i in range(5):
             front("Attic vent",.045,h+.29+i*.075,dz,.11,.047,.64,trim)
-    elif detailed and abs(z-8) < 42:
+    elif variant == "_tiles":
         tiled_roof(x,h,z,a,b,tile)
     else:
         points = [(x+dx,h+dy,z+dz) for dx,dy,dz in
@@ -315,6 +433,18 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
     for j in range(-4,5):
         front("Cedar slat",.22,1.19,j*.12,.064,2.1,.085,wood)
     front("Handle",.28,1.16,.41,.06,.49,.04,"#bfafa0")
+    if nearby:
+        for dz in (-d*.275,d*.275):
+            for floor in range(floors):
+                y = 1.52+floor*2.55
+                for edge in (-.97,.97):
+                    front("Window frame recess",.154,y,dz+edge,.036,1.46,.046,trim)
+                front("Drip flashing",.185,y+.716,dz,.24,.034,2.07,"#716d66")
+                front("Sill underside",.135,y-.79,dz,.29,.042,2.03,wood)
+        for dz in (-d/2+.19,d/2-.19):
+            front("Downspout joint",.082,1.03,dz,.12,.12,.125,"#716d66")
+        front("Door threshold",.29,.088,0,.31,.035,1.34,"#b4afa2")
+
     front("Porch",.41,2.37,0,1.07,.16,1.96,trim)
     front("Step",.38,.08,0,.86,.16,1.62,"#99938a")
     # Keep the garden inside the gutter and clear of the driveway.
@@ -331,7 +461,7 @@ def house(x, z, w, d, floors, wall, tile, detailed=True):
                 if style == 1 or abs(joint-(z+side*(1.11+(d/2-1.15)/2))) > .48:
                     detail("Wall joint",(-sign*2.972,.34,joint),(.008,.6,.012),"#78756e")
         detail("Hedge",(-sign*3.57,.61,mid),(.53,.86,l-.24),"#67813f","Hedge")
-        foliage(-sign*3.57,1.16,mid,l,False,True)
+        foliage(-sign*3.57,1.16,mid,l,False,True,density=int(l*(25 if nearby else 10)))
 
 
 leaves = Random(101)
@@ -388,20 +518,18 @@ class Tubes:
                     self.faces.append((k-sides,l-sides,l,k))
         self.faces.extend([tuple(reversed(range(start,start+sides))),tuple(range(ring,ring+sides))])
 
-    def finish(self, name, shade):
-        mesh(name,self.vertices,self.faces,shade)
+    def finish(self, name, shade, material=None):
+        mesh(name,self.vertices,self.faces,shade,material)
 
 
-def tree(x,z,pink=False):
-    # Keep one global draw per tree so changing its branches never moves a house.
-    h = RANDOM.uniform(3.3,4.25)
-    rng = Random(f"tree:{x}:{z}")
-    near = abs(z)<82 and abs(x)<55
+def build_tree(pink,key,near):
+    x,z,h = 0,0,3.8
+    rng = Random(key)
     wood = Tubes()
     radius = rng.uniform(.11,.155)
     lean = rng.uniform(-.18,.18)
     trunk = [Vector((x+lean*t+.055*sin(t*8),h*t,z+.075*sin(t*6))) for t in (-.03,.065,.26,.48,.69,.87,1)]
-    wood.add(trunk,[radius*s for s in (1.65,1.02,.95,.78,.56,.29,.06)],12 if near else 7)
+    wood.add(trunk,[radius*s for s in (1.65,1.02,.95,.78,.56,.29,.06)],18 if near else 7)
     if near:
         for i in range(5):
             angle = i*tau/5
@@ -427,15 +555,15 @@ def tree(x,z,pink=False):
             crowns.append((end,.53))
             if near:
                 wood.add([fork,tip.lerp(end,.35),end+radial*.23],[.021,.012,.004],5)
-    wood.finish("Cherry trunk" if pink else "Garden tree","#523c34" if pink else "#564534")
+    wood.finish("Cherry trunk" if pink else "Garden tree","#523c34" if pink else "#564534", "Bark Cherry" if pink else "Bark Garden")
     points, faces = [], []
     for center, size in crowns:
-        for _ in range(round(size*(19 if near else 8))):
+        for _ in range(round(size*(33 if near else 8))):
             a = rng.random()*tau
             r = size*sqrt(rng.random())
             p = center+Vector((r*cos(a),rng.uniform(-.42,.53)*size-.32*r*r,r*sin(a)))
             yaw, tilt = rng.random()*tau, rng.uniform(-.8,.8)
-            half = rng.uniform(.19,.39) if near else rng.uniform(.34,.55)
+            half = rng.uniform(.15,.34) if near else rng.uniform(.34,.55)
             u = Vector((cos(yaw),0,sin(yaw)))*half
             v = Vector((-sin(yaw)*sin(tilt),cos(tilt),cos(yaw)*sin(tilt)))*half
             k = len(points)
@@ -444,47 +572,87 @@ def tree(x,z,pink=False):
     leaf_mesh(points,faces,pink)
 
 
-def utility_row(x, poles):
-    concrete, metal, ceramic, wire, yellow = (Tubes() for _ in range(5))
+ROAD_FIXTURES = (
+    ("fixture_rail_post","Rail support",(.14,.86,.15),"#334550"),
+    ("fixture_rail_reflector","Reflector",(.13,.14,.09),"#ffb42e"),
+    ("fixture_ramp_post","Ramp post",(.15,.82,.14),"#334550"),
+    ("fixture_ramp_reflector","Reflector",(.13,.12,.08),"#ffb42e"),
+    ("fixture_field_reflector","Reflector",(.09,.087,.098),"#e8ac48"),
+)
+
+
+def road_fixture(key,x,y,z):
+    marker("fixture_"+key,x,z).location.z = y
+
+
+def utility_row(x,poles):
     sign = 1 if x>0 else -1
     for i,z in enumerate(poles):
-        def post(batch,dx,heights,radii,sides=12):
-            batch.add([(x+dx,h,z) for h in heights],radii,sides)
-        post(concrete,0,[-.06,.36,6.82],[.159,.15,.092],16)
-        for y in (.28,1.23,3.88,5.28,6.28):
-            r = .168-.009*y
-            post(metal,0,[y,y+.06],[r,r])
-        for j in range(3):
-            y = .39+j*.255
-            post(yellow,0,[y,y+.13],[.155,.155])
-        metal.add([(x-.72,6.4,z),(x+.72,6.4,z)],[.068,.068],6)
-        for side in (-1,1):
-            metal.add([(x,5.93,z),(x+side*.55,6.4,z)],[.028,.028],6)
-        for dx in (-.55,0,.55):
-            post(ceramic,dx,[6.45,6.52,6.55,6.61,6.64,6.7],[.05,.088,.045,.088,.045,.064],8)
-        if i%2 == 0:
-            # Ribbed transformer canister and its two insulated jumpers.
-            offset = sign*.39
-            metal.add([(x,4.67,z),(x+offset,4.67,z)],[.075,.075])
-            post(concrete,offset,[4.7,4.76,5.46,5.5],[.18,.235,.235,.26],16)
-            for y in (4.76,5.03,5.31,5.48):
-                post(metal,offset,[y,y+.035],[.25,.25],16)
-            for dx in (-.12,.12):
-                post(ceramic,offset+dx,[5.51,5.63,5.69],[.042,.064,.034],8)
-                wire.add([(x+offset+dx,5.68,z),(x+offset+dx,5.9,z+.22),
-                          (x+dx,6.08,z+.25),(x+dx,6.4,z)],[.017]*4,5)
-        else:
-            metal.add([(x,4.25,z),(x-sign*.38,4.56,z),(x-sign*.94,4.56,z)],[.042]*3)
-            detail("Street light",(x-sign*.94,4.55,z),(.64,.12,.24),"#403c3a")
-            detail("Lamp diffuser",(x-sign*.94,4.477,z),(.56,.045,.207),"#f5eee0")
+        marker(f"fixture_pole_{sign}_{i%2}",x,z)
     for start,end in zip(poles,poles[1:]):
-        for dx,height,sag,r in ((-.55,6.69,.64,.014),(0,6.69,.67,.014),(.55,6.69,.64,.014),(0,5.87,.78,.023)):
-            wire.add([(x+dx,height-4*sag*t*(1-t),start+(end-start)*t)
-                      for t in (j/12 for j in range(13))],[r]*13,5)
+        span = marker("fixture_wires",x,min(start,end))
+        span.scale.y = abs(end-start)/24
+
+
+def build_wire_span(x,start,end):
+    wire = Tubes()
+    for dx,height,sag,r in ((-.55,6.69,.64,.014),(0,6.69,.67,.014),(.55,6.69,.64,.014),(0,5.87,.78,.023)):
+        wire.add([(x+dx,height-4*sag*t*(1-t),start+(end-start)*t)
+                  for t in (j/12 for j in range(13))],[r]*13,5)
+    wire.finish("Distribution lines","#37363a")
+
+
+def build_pole(x,z,sign,i):
+    concrete, metal, ceramic, wire, yellow = (Tubes() for _ in range(5))
+    def post(batch,dx,heights,radii,sides=12):
+        batch.add([(x+dx,h,z) for h in heights],radii,sides)
+    post(concrete,0,[-.06,.36,6.82],[.159,.15,.092],16)
+    for y in (.28,1.23,3.88,5.28,6.28):
+        r = .168-.009*y
+        post(metal,0,[y,y+.06],[r,r])
+    for j in range(3):
+        y = .39+j*.255
+        post(yellow,0,[y,y+.13],[.155,.155])
+    metal.add([(x-.72,6.4,z),(x+.72,6.4,z)],[.068,.068],6)
+    for side in (-1,1):
+        metal.add([(x,5.93,z),(x+side*.55,6.4,z)],[.028,.028],6)
+    for dx in (-.55,0,.55):
+        post(ceramic,dx,[6.45,6.52,6.55,6.61,6.64,6.7],[.05,.088,.045,.088,.045,.064],8)
+    if i%2 == 0:
+        # Ribbed transformer canister and its two insulated jumpers.
+        offset = sign*.39
+        metal.add([(x,4.67,z),(x+offset,4.67,z)],[.075,.075])
+        post(concrete,offset,[4.7,4.76,5.46,5.5],[.18,.235,.235,.26],16)
+        for y in (4.76,5.03,5.31,5.48):
+            post(metal,offset,[y,y+.035],[.25,.25],16)
+        for dx in (-.12,.12):
+            post(ceramic,offset+dx,[5.51,5.63,5.69],[.042,.064,.034],8)
+            wire.add([(x+offset+dx,5.68,z),(x+offset+dx,5.9,z+.22),
+                      (x+dx,6.08,z+.25),(x+dx,6.4,z)],[.017]*4,5)
+    else:
+        metal.add([(x,4.25,z),(x-sign*.38,4.56,z),(x-sign*.94,4.56,z)],[.042]*3)
+        detail("Street light",(x-sign*.94,4.55,z),(.64,.12,.24),"#403c3a")
+        detail("Lamp diffuser",(x-sign*.94,4.477,z),(.56,.045,.207),"#f5eee0")
     for batch,name,shade in ((concrete,"Spun concrete","#827f77"),(metal,"Steel fittings","#464441"),
                             (wire,"Distribution lines","#37363a"),(ceramic,"Insulators","#c4c3b8"),
                             (yellow,"Pole reflector","#d59f36")):
         batch.finish(name,shade)
+
+
+def build_stop_sign(x,z,kind):
+    if kind == "rural":
+        post = Tubes()
+        post.add([(x,-.15,z-.075),(x,2.75,z-.075)],[.048,.048])
+        post.finish("Stop post","#dddcd3")
+        for offset,size,top,tip,shade in ((0,.54,2.82,1.88,"#fff9e7"),(.012,.48,2.78,1.96,"#cc261d")):
+            mesh("Stop board",[(x-size,top,z+offset),(x,tip,z+offset),(x+size,top,z+offset)],[(0,1,2)],shade)
+    else:
+        detail("Stop sign pole", (x+.085,1.38,z), (0.11,2.76,0.11), "#a9aead")
+        for offset, shade, size, top, tip in ((0,"#f3eee3",0.51,2.78,1.88),
+                                              (-0.018,"#ed2724",0.44,2.72,1.99)):
+            x = x + offset
+            mesh("Inverted triangular stop sign", [(x,top,z-size),(x,top,z+size),(x,tip,z)],
+                 [(0,2,1)],shade)
 
 
 def bake_cabin():
@@ -522,11 +690,11 @@ def bake_cabin():
 
 def merge_street(groups):
     # Thousands of individual join operations are costly in large junctions.
-    # Combine world-space faces per material once, retaining the leaf UVs.
+    # Library roots are at identity during export. Keep the individual leaf UVs.
     bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
     originals = []
-    for (material, _), objects in groups.items():
+    for (material, parent), objects in groups.items():
         if len(objects) == 1 and not objects[0].modifiers:
             continue
         verts, faces, uv = [], [], []
@@ -546,13 +714,19 @@ def merge_street(groups):
             for loop, coords in zip(layer.data,uv,strict=True):
                 loop.uv = coords
         data.materials.append(material)
-        bpy.context.collection.objects.link(bpy.data.objects.new(material.name,data))
+        merged = bpy.data.objects.new(material.name,data)
+        bpy.context.collection.objects.link(merged)
+        merged.parent = parent
         originals.extend(objects)
     bpy.data.batch_remove(ids=originals)
 
 
 def export(name):
+    instances = link_models() if name != "kei-car" else []
     bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "assets" / f"{name}.blend"), compress=True)
+    for obj in instances:
+        obj.instance_type = 'NONE'
+        obj.instance_collection = None
     if name == "kei-car":
         bake_cabin()
     # Keep each glass pane independent so Three.js can sort translucent surfaces.
@@ -583,7 +757,7 @@ def export(name):
     bpy.ops.export_scene.gltf(
         filepath=str(ROOT / "public" / "assets" / f"{name}.glb"),
         export_format="GLB",
-        export_extras=name == "kei-car",
+        export_extras=True,
         export_apply=name == "kei-car",
         export_vertex_color="ACTIVE" if name == "kei-car" else "MATERIAL",
     )
@@ -610,20 +784,16 @@ def junction(multilane=False):
                     x = sign*(4.7+extra)
                     detail("Kerb stone",(x,.09,z),(.39,.026,11.96),"#99938a")
                     street_drain(x,z,base=.049)
-                before = set(bpy.context.scene.objects)
-                house(sign*(7.4+RANDOM.random()*.6),z,5.1,7.4,1+(k+int(sign>0))%2,
+                obj = house(sign*(7.4+RANDOM.random()*.6),z,5.1,7.4,1+(k+int(sign>0))%2,
                       ["#f0e4cb","#b2aba2","#c5c8b6"][k%3],"#515860",detailed=k==0)
-                for obj in set(bpy.context.scene.objects)-before:
-                    obj.location.x += sign*(3.05+extra)
+                obj.location.x += sign*(3.05+extra)
                 tree(sign*(6.15+extra),z+side*5, k in (0,2,5))
             for k in range(5):
                 # Rotate a row of houses and their gardens toward the cross street.
-                before = set(bpy.context.scene.objects)
-                house(side*7.45,sign*(17+extra+12*k),5.2,7.4,2,"#e6d9c1","#524943",detailed=False)
-                for obj in set(bpy.context.scene.objects)-before:
-                    x,y = obj.location.x,obj.location.y
-                    obj.location.x, obj.location.y = -y, x+side*(1.6+extra)
-                    obj.rotation_euler.z += pi/2
+                obj = house(side*7.45,sign*(17+extra+12*k),5.2,7.4,2,"#e6d9c1","#524943",detailed=False)
+                x,y = obj.location.x,obj.location.y
+                obj.location.x, obj.location.y = -y, x+side*(1.6+extra)
+                obj.rotation_euler.z += pi/2
                 tree(sign*(23+extra+12*k),side*(5.25+extra),k%2==0)
             utility_row(sign*(5.66+extra),[side*(8+extra+23*k) for k in range(6)])
         short_green = multilane and sign < 0
@@ -730,11 +900,11 @@ def toll_plaza():
                 for vertex in rail.data.vertices:
                     if vertex.co.y > -fork+d+1:
                         vertex.co.x += b-a
-                detail("Ramp post",(a,.39,fork-d),(.15,.82,.14),dark)
-                detail("Reflector",(a,.9,fork-d),(.13,.12,.08),"#ffb42e")
+                road_fixture("ramp_post",a,.39,fork-d)
+                road_fixture("ramp_reflector",a,.9,fork-d)
         for z in range(fork,100,5):
-            detail("Rail support",(x+side*.23,.36,z),(.14,.86,.15),dark)
-            detail("Reflector",(x+side*.13,.92,z),(.13,.14,.09),"#ffb42e")
+            road_fixture("rail_post",x+side*.23,.36,z)
+            road_fixture("rail_reflector",x+side*.13,.92,z)
         for i,z in enumerate(range(fork+3,84,9)):
             tree(side*(9+i%4),z+side*2,i%8==2)
         for z in range(fork+20,80,24):
@@ -793,11 +963,7 @@ def rural():
         detail("Stop stripe",(-edge/2,.009,line-.16),(edge-.12,.018,.32),"#fff9e7")
     # A road legend at the first crossing, a roadside sign at the second.
     x, z = -edge-.47, lines[1]
-    post = Tubes()
-    post.add([(x,-.15,z-.075),(x,2.75,z-.075)],[.048,.048])
-    post.finish("Stop post","#dddcd3")
-    for offset,size,top,tip,shade in ((0,.54,2.82,1.88,"#fff9e7"),(.012,.48,2.78,1.96,"#cc261d")):
-        mesh("Stop board",[(x-size,top,z+offset),(x,tip,z+offset),(x+size,top,z+offset)],[(0,1,2)],shade)
+    marker("fixture_stop_rural",x,z)
     for side in (-1,1):
         for start,end in [(-190,crossings[1]-2.3),(crossings[1]+2.3,crossings[0]-2.3),(crossings[0]+2.3,95)]:
             length = end-start
@@ -811,7 +977,7 @@ def rural():
                 if abs(pz-lines[1])<1 and side<0:
                     continue
                 detail("Delineator",(side*(edge+.54),.35,pz),(.082,.8,.09),"#eceadd")
-                detail("Reflector",(side*(edge+.54),.68,pz),(.09,.087,.098),"#e8ac48")
+                road_fixture("field_reflector",side*(edge+.54),.68,pz)
             fields = max(1,round(length/19))
             for i in range(fields):
                 pz = start+(i+.5)*length/fields
@@ -827,10 +993,8 @@ def rural():
         for i,pz in enumerate((19,-31,-54,-96,-121)):
             if i%2 != int(side>0):
                 continue
-            before = set(bpy.context.scene.objects)
-            house(side*7.8,pz,5.5,7.8,1+i%2,"#f2dfc4","#3f4b53")
-            for obj in set(bpy.context.scene.objects)-before:
-                obj.location.x += side*11
+            obj = house(side*7.8,pz,5.5,7.8,1+i%2,"#f2dfc4","#3f4b53")
+            obj.location.x += side*11
             tree(side*13.8,pz-4.3,i%3==0)
             tree(side*14.5,pz+4.3)
         for i,pz in enumerate((32,4,-22,-43,-62,-88,-108,-131)):
@@ -928,12 +1092,7 @@ def neighborhood():
 
     sign_z = exit_z + exit_half_width + 0.18
     sign_x = layout["stopX"] - 0.54
-    detail("Stop sign pole", (sign_x+.085,1.38,sign_z), (0.11,2.76,0.11), "#a9aead")
-    for offset, shade, size, top, tip in ((0,"#f3eee3",0.51,2.78,1.88),
-                                          (-0.018,"#ed2724",0.44,2.72,1.99)):
-        x = sign_x + offset
-        mesh("Inverted triangular stop sign", [(x,top,sign_z-size),(x,top,sign_z+size),(x,tip,sign_z)],
-             [(0,2,1)],shade)
+    marker("fixture_stop_street",sign_x,sign_z)
     for x,z in ((-6.5,3.14),(4.3,3.25),(-16.6,-1),(-16.4,16),(13,12),(12,-7),(-8,-51),(8,-76),(-10,-96)):
         tree(x,z,True)
     tree(4.18,10.36,True)
@@ -1449,7 +1608,7 @@ def car():
             tire_center = (side * 0.653, wheel_height, z)
             tire_profile = [(-0.090,0.17), (-0.093,0.244), (-0.080,0.276), (-0.055,0.292),
                             (0.055,0.292), (0.080,0.276), (0.093,0.244), (0.090,0.17)]
-            rim_profile("Radial tire", tire_center, tire_profile, rubber, "Tire rubber")
+            rim_profile("Radial tire", tire_center, tire_profile, rubber, "Tire rubber", sides=72)
             rim_profile("Cast rim", (side * 0.725,wheel_height,z), [
                 (-0.022,0.153), (0.022,0.153), (0.026,0.141)], alloy, "Machined wheel alloy")
             rim_profile("Dark wheel dish", (side * 0.751,wheel_height,z), [
@@ -1466,12 +1625,48 @@ def car():
             rim_profile("Center cap", (side * 0.766,wheel_height,z), [
                 (-0.009,0.042), (0.009,0.040)], "#afbab9", "Machined wheel alloy", sides=20)
 
+            rim_profile("Polished rim lip", (side*.752,wheel_height,z), [
+                (-.004,.149), (0,.153), (.004,.149), (0,.146), (-.004,.149)],
+                "#ced7d7","Polished wheel trim",sides=64)
+            for index in range(4):
+                angle=index*tau/4+pi/4
+                h=wheel_height+.026*cos(angle)
+                dz=z+.026*sin(angle)
+                rim_profile("Recessed lug nut",(side*.778,h,dz),
+                            [(-.003,.0058),(.003,.0058),(.004,.0041),(.004,0)],
+                            "#687577","Satin nickel trim",sides=6)
+            for radius in (.19,.232):
+                trim("Molded sidewall ring",
+                     [(side*.746,wheel_height+radius*cos(i*tau/64),z+radius*sin(i*tau/64))
+                      for i in range(64)],.0017,"#303538","Sidewall relief",loop=True)
+            for i in range(38):
+                angle=i*tau/38
+                for shoulder in (-1,1):
+                    trim("Tread shoulder sipe",
+                         [(tire_center[0]+shoulder*offset,wheel_height+r*cos(angle+shift),
+                           z+r*sin(angle+shift))
+                          for offset,r,shift in ((.053,.292,0),(.067,.284,.035),(.078,.277,.048))],
+                         .002,"#15191b","Tread grooves")
+
         x = side*.555
         dark_part("Headlamp bezel",(x,.844,-1.716),(.307,.235,.124),.044)
         block("Headlamp lens",(x,.847,-1.773),(.272,.192,.036),"#cbd9de","Headlamp lenses",.017)
         for h in (.79,.899):
             block("LED light guide",(x,h,-1.794),(.227,.018,.008),"#fff8df","Headlamp guide",.004)
+        for radius, line_width, shade, material in (
+            (.041,.006,"#53616b","Projector housing"),
+            (.035,.004,"#d7e1e4","Satin nickel trim"),
+            (.024,.003,"#879eae","Projector glass"),
+        ):
+            trim("Headlamp projector ring",
+                 [(x+radius*cos(i*tau/40),.845+radius*sin(i*tau/40),-1.796)
+                  for i in range(40)],line_width,shade,material,loop=True)
+        block("Projector optic",(x,.845,-1.798),(.041,.041,.009),"#66879c","Projector glass",.016)
         block("Front indicator",(side*.666,.844,-1.795),(.027,.075,.009),"#cf7b27","Amber reflector",.004)
+        for h in (.818,.832,.846,.860,.874):
+            block("Indicator prism",(side*.666,h,-1.801),(.021,.0025,.004),
+                  "#f3a249","Amber reflector detail",.001)
+
         x = side*.675
         dark_part("Tail lamp housing",(x,1.088,1.683),(.132,.83,.113),.034)
         block("Vertical tail lamp",(x,1.092,1.739),(.100,.795,.05),"#a52330","Red lamp lens",.024)
@@ -1486,12 +1681,27 @@ def car():
     dark_part("Upper radiator slit", (0,.863,-1.753), (.817,.185,.053), .023)
     for h,z,width in ((0.426,-1.795,0.758),(0.450,-1.795,0.776),(.812,-1.781,.76),(.866,-1.781,.76),(.919,-1.781,.76)):
         block("Satin grille slat", (0,h,z), (width,0.010,0.007), "#727b7d", "Satin nickel trim", 0.003)
+    for x in (i*.031 for i in range(-11,12)):
+        block("Intake grille upright",(x,.439,-1.797),(.005,.063,.007),
+              "#2d3335","Grille insert",.002)
+    for side in (-1,1):
+        block("Rear bumper reflector surround",(side*.586,.473,1.774),(.149,.044,.012),
+              "#34383b","Reflector surrounds",.014)
+        block("Rear bumper reflector",(side*.586,.473,1.783),(.126,.025,.009),
+              "#9f302e","Passive red reflector",.008)
+        for h in (.985,1.005,1.025,1.045,1.065,1.105,1.125,1.145):
+            block("Tail lens prism",(side*.675,h,1.766),(.074,.004,.006),
+                  "#bd4141","Red lamp prism",.002)
     block("Hatch garnish", (0,0.803,1.736), (0.757,0.084,0.069), "#415052", "Hatch trim", 0.031)
     block("Rear hatch release", (0,0.783,1.779), (0.219,0.025,0.017), dark, "Molded graphite", 0.006)
     for z in (-1.795,1.798):
         dark_part("Number plate mount", (0,0.607,z*.982), (0.335,0.165,0.084), 0.008)
         block("Yellow kei number plate", (0,0.607,z+0.013*(1 if z>0 else -1)), (0.303,0.137,0.012),
               "#dfb54b", "Yellow number plate", 0.007)
+    for z in (-1.815,1.820):
+        for x in (-.112,.112):
+            block("Registration plate fastener",(x,.651,z),(.012,.012,.007),
+                  "#818d90","Satin nickel trim",.003)
     bpy.ops.object.text_add(location=(0,-1.820,0.606), rotation=(pi/2,0,0))
     number = bpy.context.object
     number.name = "Rear registration number"
@@ -1553,6 +1763,8 @@ def car():
     set_finish("Champagne pearl paint", roughness=0.30, metallic=0.20, coat=0.54)
     set_finish("Warm ivory roof paint", roughness=0.32, metallic=0.13, coat=0.43)
     set_finish("Machined wheel alloy", roughness=0.34, metallic=0.49)
+    set_finish("Polished wheel trim", roughness=0.23, metallic=0.72)
+    set_finish("Projector glass", roughness=0.17, coat=0.42)
     set_finish("Red lamp lens", roughness=0.23, coat=0.30)
     set_finish("Headlamp lenses", roughness=0.23, coat=0.25)
     for alpha in (0.12,0.24,0.33,0.66):
@@ -1570,7 +1782,8 @@ def car():
 
 
 if __name__ == "__main__":
-    generators = {"etc": toll_plaza, "neighborhood": neighborhood, "rural": rural, "kei-car": car, "junction": junction, "multilane": lambda: junction(True)}
+    generators = {"fixtures": lambda: model_library("fixtures"), "trees": lambda: model_library("trees"), "houses": lambda: model_library("houses"),
+                  "etc": toll_plaza, "neighborhood": neighborhood, "rural": rural, "kei-car": car, "junction": junction, "multilane": lambda: junction(True)}
     parser = ArgumentParser()
     parser.add_argument("asset", choices=generators, nargs="?")
     args = parser.parse_args(argv[argv.index("--") + 1:] if "--" in argv else [])

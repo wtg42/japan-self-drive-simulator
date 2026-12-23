@@ -1,3 +1,4 @@
+import { placeScenery } from './scenery.js';
 import { captureStreet, fasciaVents, instrumentPanel, loadDaylight, loadSurfaces, rearView, springScene } from './spring.js';
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
@@ -417,8 +418,11 @@ export async function createScene(container, wide=false, multilane=false, rural=
   const loader = new GLTFLoader();
   const streetAsset = etc ? 'etc' : rural ? 'rural' : multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
   const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
-    loader.loadAsync(`/assets/${streetAsset}.glb?v=${etc ? 'fork-2' : 'street-3'}`),
-    loader.loadAsync('/assets/kei-car.glb?v=cockpit-1'),
+    loader.loadAsync(`/assets/${streetAsset}.glb?v=shared-2`).then(async map => {
+      await placeScenery(map.scene,loader);
+      return map;
+    }),
+    loader.loadAsync('/assets/kei-car.glb?v=exterior-1'),
     loadSurfaces(),
     renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
     multilane ? loader.loadAsync('/assets/pedestrian.glb') : null,
@@ -477,7 +481,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
 
   // The reflection capture ran before the parked cars were in place.
   renderer.shadowMap.needsUpdate = true;
-  const updateMirror = rearView(scene,renderer,car,wide);
+  const updateMirror = rearView(scene,renderer,car,wide || rural,rural);
 
   function resize() {
     const { clientWidth: width, clientHeight: height } = container;
@@ -592,11 +596,68 @@ export function cockpitPicker(camera, wheel, wiper, signal) {
 }
 
 // Quaternius Hoodie Character (CC0), prepared by assets/build_pedestrian.py.
+// Read the planted foot's backward travel in each half of the source clip.
+export function walkClock(steps) {
+  const distances = steps.map(samples => {
+    let previous = 0;
+    return samples.map(position => {
+      previous = Math.max(previous, samples[0] - position);
+      return previous;
+    });
+  });
+  const stride = distances[0].at(-1) + distances[1].at(-1);
+  const halfStride = stride / 2;
+  return {
+    stride,
+    phase(distance) {
+      const cycle = ((distance % stride) + stride) % stride;
+      const half = cycle >= halfStride ? 1 : 0;
+      const path = distances[half];
+      const target = (cycle / halfStride - half) * path.at(-1);
+      if (target <= 0) return half * .5;
+      const end = path.findIndex(value => value >= target);
+      if (end < 1) return (half + 1) * .5;
+      const fraction = (target - path[end-1]) / (path[end] - path[end-1]);
+      return (half + (end-1+fraction)/(path.length-1)) * .5;
+    },
+  };
+}
+
+const pedestrianGaits = new WeakMap();
+
+function samplePedestrianGait(walker, mixer, idle, walk) {
+  const feet = ['FootL','FootR'].map(name => walker.getObjectByName(name));
+  if (!feet.every(Boolean)) return null;
+  const clip = walk.getClip();
+  if (pedestrianGaits.has(clip)) return pedestrianGaits.get(clip);
+
+  idle.setEffectiveWeight(0);
+  walk.setEffectiveWeight(1);
+  const position = new THREE.Vector3();
+  const samples = feet.map((foot, half) => {
+    const positions = [];
+    // The heel lift starts near the end of each half-cycle. Use the stance
+    // samples first and extrapolate briefly through the push-off.
+    for (let frame=0; frame<=14; frame++) {
+      walk.time = (half*.5 + frame/32)*clip.duration;
+      mixer.update(0);
+      positions.push(walker.worldToLocal(foot.getWorldPosition(position)).z*.94);
+    }
+    const pushOff = (positions[11]-positions[14])/3;
+    positions.push(positions[14]-pushOff,positions[14]-2*pushOff);
+    return positions;
+  });
+  const clock = walkClock(samples);
+  pedestrianGaits.set(clip,clock);
+  return clock;
+}
+
 export function pedestrianAnimator({scene: walker, animations}) {
   walker.scale.setScalar(.94);
   const mixer = new THREE.AnimationMixer(walker);
   const idle = mixer.clipAction(THREE.AnimationClip.findByName(animations, 'Idle')).play();
   const walk = mixer.clipAction(THREE.AnimationClip.findByName(animations, 'Walk')).play();
+  const gait = samplePedestrianGait(walker, mixer, idle, walk);
 
   return ({x,z,direction=-1,visible=true,sidewalk=0}, elapsed) => {
     walker.visible = visible;
@@ -604,13 +665,19 @@ export function pedestrianAnimator({scene: walker, animations}) {
     walker.rotation.y = sidewalk ? Math.sign(sidewalk)*Math.PI/2 : direction===1 ? 0 : Math.PI;
     // Share the simulation clock and position, including when paused or restarted.
     const distance = sidewalk ? Math.abs(sidewalk) : 6.6 + direction*z;
-    const weight = THREE.MathUtils.smoothstep(sidewalk ? distance : 6.6 - Math.abs(z), 0, .22);
+    const weight = THREE.MathUtils.smoothstep(sidewalk ? distance : 6.6 - Math.abs(z), 0, gait ? .38 : .22);
+    if (gait && sidewalk > 0) {
+      const crossingYaw = direction === 1 ? 0 : Math.PI;
+      const angle = crossingYaw - walker.rotation.y;
+      const turning = 1-THREE.MathUtils.smoothstep(distance,0,.52);
+      walker.rotation.y += Math.atan2(Math.sin(angle),Math.cos(angle))*turning;
+    }
     const curb = THREE.MathUtils.smoothstep(Math.abs(z), 5.9, 6.3);
     walker.position.set(x, .04 + .06*curb, z);
     idle.time = elapsed % idle.getClip().duration;
     idle.setEffectiveWeight(1-weight);
-    // One full left/right cycle covers about 1.6 m at this model scale.
-    walk.time = (distance / 1.6 % 1) * walk.getClip().duration;
+    const phase = gait ? gait.phase(distance) : distance / 1.6 % 1;
+    walk.time = phase * walk.getClip().duration;
     walk.setEffectiveWeight(weight);
     mixer.update(0);
   };

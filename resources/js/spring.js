@@ -1,3 +1,4 @@
+import { sunnySky } from './sunny-sky.js';
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { road } from './driving.js';
@@ -61,7 +62,7 @@ function texture(size, paint) {
 function sprays(pink) {
   const colors = pink ? ['#bc6581','#e592a5','#ffbcc4','#ffdbdc','#fff1ea']
     : ['#203921','#415830','#60783a','#90a150','#b5bb77'];
-  return texture(512, (ctx, size, rand) => {
+  return texture(1024, (ctx, size, rand) => {
     ctx.scale(size/256,size/256);
     for (let i = 0; i < 46; i++) {
       const a = rand()*Math.PI*2, r = Math.sqrt(rand())*95;
@@ -93,6 +94,12 @@ function sprays(pink) {
           ctx.quadraticCurveTo(0,-r,r,0);
           ctx.quadraticCurveTo(0,r*.82,-r,0);
           ctx.fill();
+          ctx.strokeStyle = '#e0e7ad50';
+          ctx.lineWidth = .44;
+          ctx.beginPath();
+          ctx.moveTo(-r*.82,0);
+          ctx.quadraticCurveTo(0,-r*.19,r*.81,0);
+          ctx.stroke();
           ctx.restore();
         }
       }
@@ -149,7 +156,7 @@ function addCanopyShade(scene) {
 }
 
 function finish(kind) {
-  return texture(kind === 'Asphalt' ? 1024 : 256, (ctx, n, rand) => {
+  return texture(['Asphalt','Grass','Bark','Tile','Window'].includes(kind) ? 1024 : 256, (ctx, n, rand) => {
     const pixels = ctx.createImageData(n,n);
     const grain = { Asphalt: 84, Leather: 44, Headliner: 21, Grass: 92, Hedge: 135, Stucco: 36 }[kind] ?? 45;
     for (let y=0; y<n; y++) {
@@ -157,7 +164,20 @@ function finish(kind) {
         let v = 247 - grain*rand();
         if (kind === 'Tile') v *= (.83+.16*Math.cos(x*Math.PI/8)) * (y%32<4 ? .54 : 1);
         if (kind === 'Masonry' && (y%32<2 || (x+32*Math.floor(y/32))%64<2)) v *= .64;
-        if (kind === 'Window') v = 115+y*.48+Math.cos(x*.53)*14+(x%128<42 ? 54 : 0);
+        if (kind === 'Window') {
+          const u=x/n, h=y/n;
+          const curtain=0.5+0.5*Math.cos(u*120+Math.sin(u*19));
+          v=88+86*h+(u<.24 || u>.76 ? 30*curtain : 0)+12*Math.sin(8*h+2*u);
+        }
+        if (kind === 'Bark') {
+          const ridge = Math.sin(x*.33 + 1.7*Math.sin(y*.019+x*.017));
+          v = 176+ridge*42+24*Math.sin(x*.11+y*.038)-21*rand();
+        }
+        if (kind === 'Grass') {
+          v += 11*Math.sin(x*.047+y*.061) + 13*Math.cos(x*.028-y*.038);
+          pixels.data.set([v*.94,v, v*.78,255],(y*n+x)*4);
+          continue;
+        }
         if (kind === 'Asphalt') v += 8*Math.sin(x*.049)*Math.cos(y*.074)+5*Math.cos((y+x)*.16);
         pixels.data.set([v,v,v,255], (y*n+x)*4);
       }
@@ -181,39 +201,12 @@ function project(mesh, scale) {
   geometry.setAttribute('uv',uv);
 }
 
-function fallbackSky(scene) {
-  const sky = texture(512, (ctx,n,rand) => {
-    const blue = ctx.createLinearGradient(0,0,0,n);
-    blue.addColorStop(0,'#478fd3');
-    blue.addColorStop(.46,'#86c4f4');
-    blue.addColorStop(.51,'#fff4dc');
-    blue.addColorStop(1,'#fdf7e8');
-    ctx.fillStyle = blue;
-    ctx.fillRect(0,0,n,n);
-    for(let i=0; i<115; i++) {
-      const x = rand()*n, y = 196+rand()*51;
-      const cloud = ctx.createRadialGradient(x,y,0,x,y,16);
-      cloud.addColorStop(0,'#ffffff69');
-      cloud.addColorStop(1,'#ffffff00');
-      ctx.fillStyle = cloud;
-      ctx.fillRect(x-16,y-16,32,32);
-    }
-  });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(315,48,32),
-    new THREE.MeshBasicMaterial({map:sky, side:THREE.BackSide, fog:false, toneMapped:false}));
-  scene.add(dome);
-}
-
 export function springScene(scene, renderer, street, car, materials, sky, rural=false) {
   if (sky) {
-    scene.background = sky;
-    scene.backgroundIntensity = .68;
     scene.environment = sky;
     scene.environmentIntensity = .38;
-  } else {
-    fallbackSky(scene);
   }
-  scene.fog = new THREE.FogExp2('#d2e2f0',.007);
+  scene.fog = new THREE.FogExp2('#ccdef0',.0055);
   scene.add(new THREE.HemisphereLight('#dfedff','#f2d9c8',sky ? 1.12 : 1.94));
   const sun = new THREE.DirectionalLight('#ffe6c4',3.82);
   sun.position.set(-8,19,-12);
@@ -226,6 +219,7 @@ export function springScene(scene, renderer, street, car, materials, sky, rural=
   sun.shadow.bias = -.00014;
   sun.shadow.radius = 2.6;
   scene.add(sun,sun.target);
+  scene.add(sunnySky(sun.position.clone().sub(sun.target.position).normalize()));
   // Only stationary scenery casts into the cached map.
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -239,7 +233,7 @@ export function springScene(scene, renderer, street, car, materials, sky, rural=
   scene.updateMatrixWorld(true);
   const maps = new Map();
   const finished = new Set();
-  const scales = { Asphalt:3.6, Stucco:1.2, Masonry:1.6, Tile:2.4, Window:1.88, Hedge:1, Leather:.24, Headliner:.42, Warm:.68, Grass:2.3 };
+  const scales = { Asphalt:3.6, Stucco:1.2, Masonry:1.6, Tile:2.4, Window:1.88, Hedge:1, Leather:.24, Headliner:.42, Warm:.68, Grass:3.7, Bark:.78 };
   for (const root of [street,car]) root.traverse(mesh => {
     if (!mesh.isMesh) return;
     const m = mesh.material;
@@ -283,13 +277,18 @@ export function springScene(scene, renderer, street, car, materials, sky, rural=
       else if (!finished.has(m)) m.color.multiplyScalar(surfaces[kind].gain);
       finished.add(m);
       m.roughness = 1;
+      if (kind === 'Asphalt') {
+        if (!maps.has(kind)) maps.set(kind,finish(kind));
+        m.bumpMap = maps.get(kind);
+        m.bumpScale = .014;
+      }
       project(mesh,width);
     } else if (scales[kind]) {
       if (!maps.has(kind)) maps.set(kind,finish(kind));
       m.map = maps.get(kind);
-      if (['Asphalt','Leather','Headliner','Stucco','Warm','Masonry'].includes(kind)) {
+      if (['Asphalt','Leather','Headliner','Stucco','Warm','Masonry','Bark','Grass','Tile'].includes(kind)) {
         m.bumpMap = m.map;
-        m.bumpScale = kind === 'Asphalt' ? .004 : .00038;
+        m.bumpScale = ({Asphalt:.012,Bark:.012,Grass:.022,Tile:.009})[kind] ?? .00038;
       }
       project(mesh,scales[kind]);
     }
@@ -391,13 +390,17 @@ export function positionRearCamera(camera, { x, z, heading }) {
 }
 
 export function positionRightMirror(camera, state) {
-  const {x,z,heading} = state;
-  const s = Math.sin(heading), c = Math.cos(heading);
-  camera.position.set(x+.85*c-.82*s,1.13,z-.85*s-.82*c);
-  camera.rotation.set(-.065, heading+Math.PI+.31, 0, 'YXZ');
+  positionSideMirror(camera,state,1);
 }
 
-export function rearView(scene, renderer, car, sideView=false) {
+function positionSideMirror(camera, state, side) {
+  const {x,z,heading} = state;
+  const s = Math.sin(heading), c = Math.cos(heading);
+  camera.position.set(x+side*.85*c-.82*s,1.13,z-side*.85*s-.82*c);
+  camera.rotation.set(-.065, heading+Math.PI+side*.31, 0, 'YXZ');
+}
+
+export function rearView(scene, renderer, car, rightView=false, leftView=false) {
   const target = new THREE.WebGLRenderTarget(256, 52);
   const camera = new THREE.PerspectiveCamera(18, 256/52, .08, 140);
   const geometry = new THREE.PlaneGeometry(.229,.042);
@@ -407,28 +410,29 @@ export function rearView(scene, renderer, car, sideView=false) {
     new THREE.MeshBasicMaterial({ map:target.texture, color:0xd3dbd9 }));
   mirror.position.copy(car.getObjectByName('MirrorMount')?.position ?? new THREE.Vector3(0,1.514,-.618));
   car.add(mirror);
-  const rightTarget = sideView ? new THREE.WebGLRenderTarget(192,96) : null;
-  const rightCamera = new THREE.PerspectiveCamera(32,2,.08,140);
-  if (sideView) {
-    const side = new THREE.Mesh(new THREE.PlaneGeometry(.141,.069),
-      new THREE.MeshBasicMaterial({map:rightTarget.texture,color:0xe2e8ec}));
-    const coords = side.geometry.attributes.uv;
+  const sides = [];
+  for (const side of [1,-1]) {
+    if (!(side === 1 ? rightView : leftView)) continue;
+    const target = new THREE.WebGLRenderTarget(192,96);
+    const camera = new THREE.PerspectiveCamera(32,2,.08,140);
+    const surface = new THREE.Mesh(new THREE.PlaneGeometry(.141,.069),
+      new THREE.MeshBasicMaterial({map:target.texture,color:0xe2e8ec}));
+    const coords = surface.geometry.attributes.uv;
     for (let i=0;i<coords.count;i++) coords.setX(i,1-coords.getX(i));
-    side.position.set(.849,1.133,-.814);
-    car.add(side);
+    surface.position.set(side*.849,1.133,-.814);
+    car.add(surface);
+    sides.push({side,target,camera});
   }
-  let frame = 0;
   return state => {
-    // At the 30 FPS cap, refresh the small mirror at 10 Hz.
-    if (frame++ % 3 !== 0) return;
+    // Each mirror follows the main renderer’s frame cadence.
     positionRearCamera(camera,state);
     car.visible = false;
     renderer.setRenderTarget(target);
     renderer.render(scene,camera);
-    if (rightTarget) {
-      positionRightMirror(rightCamera,state);
-      renderer.setRenderTarget(rightTarget);
-      renderer.render(scene,rightCamera);
+    for (const mirror of sides) {
+      positionSideMirror(mirror.camera,state,mirror.side);
+      renderer.setRenderTarget(mirror.target);
+      renderer.render(scene,mirror.camera);
     }
     renderer.setRenderTarget(null);
     car.visible = true;

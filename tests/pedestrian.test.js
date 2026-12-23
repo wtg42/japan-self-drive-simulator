@@ -51,3 +51,13 @@ test('walkers crossing in opposite directions have independent positions and ste
   assert.equal(b.model.visible,false);
   assert.equal(a.model.visible,true);
 });
+
+test('gait clock advances through planted poses by distance and loops at the full stride',()=>{
+  const gait=scene.walkClock([[.44,.38,.23,.15],[.43,.36,.29,.13]]);
+  const quarter=gait.phase(gait.stride/4);
+  assert.ok(quarter>.25 && quarter<.5);
+  assert.equal(gait.phase(0),0);
+  assert.equal(gait.phase(gait.stride),0);
+  assert.equal(gait.phase(gait.stride/2),.5);
+  assert.ok(gait.phase(gait.stride-.001)>.95);
+});
