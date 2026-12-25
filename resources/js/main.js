@@ -80,7 +80,7 @@ const rural = {
     ['第一處・禮讓來車','等右方來車完全通過，再越過白線。'],
     ['第二處・路旁「止まれ」','看見紅色倒三角標誌，在第二條白線前 2 公尺內停穩 3 秒。'],
     ['第二處・再次查看左右','停滿 3 秒後保持靜止，再用 Q、E 確認兩側。'],
-    ['第二處・禮讓雙向來車','兩車會錯開抵達，等兩車完全通過再越線。'],
+    ['第二處・禮讓雙向來車','右側平房會遮住部分來車。保守等待，再確認兩側淨空後通過。'],
     ['全程遵守速限','從起點到終點，時速不超過 30 公里。'],
   ],
   tip:'再看一次遠側車道', advice:'第一輛車通過後，另一側可能還有來車。停滿 3 秒是本關的練習要求，起步前仍要確認安全。',
@@ -97,9 +97,21 @@ const etc = {
   ],
   tip:'沖繩自動車道 E58', advice:'往名護是北上（日文「下り」），往那霸是南下（日文「上り」）。注意看板上那霸寫作「那覇」。本關為模擬配置，實際交流道請依現場標示行駛。',
 };
-const lessons = [parking, signal, arrowStraight, rightTurn, greenRight, rural, etc];
+const uturn = {
+  id:'uturn', title:'U 型迴轉', heading:'右方來車左轉，何時可以迴轉？',
+  intro:'在無號誌路口向右迴轉。右方車輛會左轉進入你要駛入的車道，等它通過再轉。',
+  description:'先開右方向燈並減速，確認右方來車已駛離迴轉區，再向右迴轉 180 度。',
+  items:[
+    ['右方向燈','開始迴轉前打右方向燈。'],
+    ['低速迴轉','開始迴轉時不超過 15 km/h。'],
+    ['禮讓左轉車','等右方車輛駛離迴轉範圍。'],
+    ['轉入正確車道','轉正後沿反方向的左側車道前行。'],
+  ],
+  tip:'先確認來車去向',advice:'右側車輛的左轉路線會與你重疊。等它通過後再轉。15 km/h 是本關練習標準。',
+};
+const lessons = [parking, signal, arrowStraight, rightTurn, greenRight, rural, etc, uturn];
 const isJunction = item => item === rightTurn || item === greenRight;
-const numbers = ['01','02','03 A','03 B','04','05','06'];
+const numbers = ['01','02','03 A','03 B','04','05','06','07'];
 let lesson = lessons.find(item => item.id === lessonFromSearch(location.search));
 const phases = {red:'紅燈',green:'綠燈',yellow:'黃燈'};
 
@@ -294,7 +306,7 @@ function selectLesson(selected) {
   if (!render || !selected || lesson === selected) return;
   const url = new URL(location.href);
   url.searchParams.set('lesson', selected.id);
-  if (lesson===etc || selected===etc || lesson===rural || selected===rural || isJunction(lesson) || isJunction(selected)) {
+  if (lesson===uturn || selected===uturn || lesson===etc || selected===etc || lesson===rural || selected===rural || isJunction(lesson) || isJunction(selected)) {
     location.assign(url);
     return;
   }
@@ -312,7 +324,7 @@ function displayLesson() {
   find('title').nextElementSibling.textContent = lesson.intro;
   find('lesson-title').textContent = lesson.title;
   find('safety').querySelector('strong').textContent = isSignal ? '全程無碰撞（含路緣）' : '全程無碰撞';
-  document.querySelector('.scene-chip').lastChild.textContent = lesson===etc ? '高速入口・ETC 卡已插入' : lesson===rural ? '田間道路・靠左直行' : isJunction(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
+  document.querySelector('.scene-chip').lastChild.textContent = lesson===uturn ? '無號誌路口・U 型迴轉' : lesson===etc ? '高速入口・ETC 卡已插入' : lesson===rural ? '田間道路・靠左直行' : isJunction(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
   document.querySelector('.tip strong').textContent = lesson.tip;
   document.querySelector('.tip p').textContent = lesson.advice;
   find('objectives').replaceChildren(...lesson.items.map(()=>template.cloneNode(true)));
@@ -512,7 +524,7 @@ try {
   displayLesson();
   showOverlay(lesson.title, lesson.description, '載入街景…');
   updateProgress();
-  render = await createScene(find('scene'), isJunction(lesson), lesson === greenRight, lesson === rural, lesson === etc);
+  render = await createScene(find('scene'), isJunction(lesson), lesson === greenRight, lesson === rural, lesson === etc, lesson === uturn);
   lessonButtons.forEach(button => { button.disabled = false; });
   start.disabled = false;
   start.textContent = '開始練習 →';

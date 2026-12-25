@@ -3,6 +3,7 @@
 mod lesson;
 use std::cell::RefCell;
 
+const UTURN: u32 = 11;
 const ETC: u32 = 10;
 const RURAL: u32 = 9;
 const W: f64 = 0.78;
@@ -69,6 +70,9 @@ struct Road {
 impl Road {
     fn contains(&self, pose: Pose, branch: f64, junction: u32) -> bool {
         let Pose { x, z, heading } = pose;
+        if junction == UTURN {
+            return (x.abs() < 7.2 - W && z.abs() < 65.) || (z.abs() < 3.6 - W && x.abs() < 45.);
+        }
         if junction == ETC {
             let p = &self.toll;
             let width = heading.cos().abs() * W + heading.sin().abs() * L;
@@ -498,6 +502,36 @@ impl Vehicle {
 }
 
 impl Frame {
+    fn uturn_traffic(&mut self, dt: f64) {
+        let Some(car) = self.cars.first_mut() else {
+            return;
+        };
+        if car.wait == 0. && self.player.pose.z > 16. {
+            return;
+        }
+        let radius = 3.6;
+        let to_arc = 22. - (3.6 + radius);
+        let arc_length = radius * std::f64::consts::FRAC_PI_2;
+        car.speed = car.cruise;
+        car.action = Action::Cruise as u8 as f64;
+        car.wait += car.speed * dt;
+        let turn_distance = (car.wait - to_arc).max(0.);
+        let angle = turn_distance.min(arc_length) / radius;
+        let next = Pose {
+            x: 22. - car.wait.min(to_arc) - radius * angle.sin(),
+            z: 1.8 + radius * (1. - angle.cos()) + (turn_distance - arc_length).max(0.),
+            heading: std::f64::consts::FRAC_PI_2 + angle,
+        };
+        if self.player.pose.intersects(next, 0.) {
+            car.pose = car
+                .pose
+                .before_contact(next, |p| self.player.pose.intersects(p, 0.));
+            self.player.impact(0);
+        } else {
+            car.pose = next;
+        }
+    }
+
     fn junction_traffic(&mut self, phase: u32, dt: f64) {
         for i in 0..self.cars.len() {
             let mut car = self.cars[i];
@@ -737,7 +771,9 @@ extern "C" fn step(
             ..Player::default()
         };
         // 4 holds opposing traffic until the approach trigger, 5 releases both lanes.
-        if phase > 0 {
+        if phase == UTURN {
+            f.uturn_traffic(dt);
+        } else if phase > 0 {
             if phase != 4 && phase != ETC {
                 let signal = match phase {
                     RURAL => RURAL,

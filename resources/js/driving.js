@@ -19,7 +19,7 @@ export const arrowLine = branchZ + 7;
 
 export function lessonFromSearch(search) {
   const id = new URLSearchParams(search).get('lesson');
-  return ['parking', 'signal', 'straight', 'right', 'green-right', 'rural', 'etc'].includes(id) ? id : 'parking';
+  return ['parking', 'signal', 'straight', 'right', 'green-right', 'rural', 'etc', 'uturn'].includes(id) ? id : 'parking';
 }
 
 export function createDrive(random = Math.random, lesson = 'parking') {
@@ -35,12 +35,21 @@ export function createDrive(random = Math.random, lesson = 'parking') {
     leftDistance: 0, failed: new Set(), event: '',
     signal: null, blinkTime: 0, blinkOn: false, turnStarted: false, signalLever: 0,
     wiping: false, wiperPhase: 0, wiperLever: 0, wiperPulse: 0,
-    traffic: lesson === 'etc' || lesson === 'rural' || greenRight || arrows || lesson === 'signal' ? [] : [
+    traffic: lesson === 'uturn' || lesson === 'etc' || lesson === 'rural' || greenRight || arrows || lesson === 'signal' ? [] : [
       { x: -laneCenter, z: 33, speed: 6.2, heading: 0 },
       { x: laneCenter, z: -31, speed: 6.6, heading: Math.PI },
       { x: -laneCenter, z: -44, speed: 6.2, heading: 0 },
     ].map(vehicle => ({ ...vehicle, driver: trafficDriver(vehicle.speed, random) })),
   };
+  if (lesson === 'uturn') {
+    car.uturn = true;
+    car.junction = {checks:Array(4).fill(null), reasons:[]};
+    car.x = -road.uturn.laneCenter;
+    car.z = road.uturn.start;
+    car.heading = 0;
+    car.traffic = [{x:22,z:1.8,heading:Math.PI/2,speed:0,
+      driver:{cruise:6.4,yields:false,emergencyGap:0,deceleration:4}}];
+  }
   if (lesson === 'etc') {
     car.etc = (random()<.5 ? -1 : 1)*road.etc.center;
     car.junction = {checks:Array(4).fill(null), reasons:[]};
@@ -199,7 +208,7 @@ export function stepDrive(car, input, dt) {
     advanceLesson(car, input, dt, frame);
   }
   if (car.pedestrian && car.crashed && car.junction.pedestrianHit) return;
-  if ((car.light || car.rural || car.etc) && car.curbImpact?.age === 0) {
+  if ((car.light || car.rural || car.etc || car.uturn) && car.curbImpact?.age === 0) {
     car.collisions++;
     car.event = '碰到路緣，本關安全項目 0 分。請鬆開踏板再調整方向。';
   } else if (car.collisions !== previous) {

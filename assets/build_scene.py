@@ -763,6 +763,29 @@ def export(name):
     )
 
 
+def uturn():
+    layout = loads((ROOT / "assets" / "lesson_layout.json").read_text())["uturn"]
+    half, cross = layout["halfWidth"], layout["crossHalfWidth"]
+    detail("Ground",(0,-.27,0),(220,.38,240),"#819354","Grass")
+    detail("Main road",(0,-.06,0),(2*half,.12,140),"#686971","Asphalt")
+    detail("Side road",(0,-.062,0),(96,.12,2*cross),"#686971","Asphalt")
+    for side in (-1,1):
+        for z in range(7,69,5):
+            center = side*z
+            detail("Center dash",(0,.008,center),(.11,.012,2.6),"#eae1ca")
+            for edge in (-half,half):
+                detail("Edge stripe",(edge+(.14 if edge<0 else -.14),.009,center),
+                       (.13,.012,5),"#f4f0df")
+        for x in (-1,1):
+            for z in (13,26,39,52):
+                house(x*13,side*z,5.2,7.4,1,"#e6d9c1","#4d5358").location.x += x*6.2
+                tree(x*9,side*(z+4),pink=z==26)
+            detail("Corner verge",(x*(half+.8),-.04,side*35),(1.25,.075,60),"#879553","Grass")
+        for x in range(8,48,5):
+            detail("Side center dash",(side*x,.008,0),(2.6,.012,.11),"#eae1ca")
+    export("uturn")
+
+
 def junction(multilane=False):
     """The staggered multilane junction has a turn pocket only on the long-green side."""
     extra = 3 if multilane else 0
@@ -989,7 +1012,7 @@ def rural():
                     detail("Crop row",(side*(4+k*.84),.038,pz),(.28,.09,depth-.38),"#899944")
                 if i%2 == 0:
                     tree(side*31,pz,pink=False)
-        # Farmhouses sit behind the fields, with uninterrupted sight lines at both junctions.
+        # The other farmhouses sit behind the fields.
         for i,pz in enumerate((19,-31,-54,-96,-121)):
             if i%2 != int(side>0):
                 continue
@@ -1000,6 +1023,11 @@ def rural():
         for i,pz in enumerate((32,4,-22,-43,-62,-88,-108,-131)):
             if (i+int(side>0))%3:
                 tree(side*3.54,pz,i in (1,5))
+    # A single-storey house on the near-right corner masks approaching traffic
+    # while keeping the crossing, ditch and opposite stop sign clear.
+    corner_z = crossings[1]+6.45
+    detail("Corner house yard",(6.65,.055,corner_z),(7.2,.065,7.8),"#a49e83","Grass")
+    house(6.7,corner_z,5.2,6.7,1,"#e4ddcb","#4d5358")
     utility_row(3.3,[48,23,-2,-27,-52,-81,-106,-131])
     # Layered wooded ridges close the horizon beyond the playable road.
     for layer,shade in enumerate(("#869d85","#98ada4","#afbfbd")):
@@ -1782,7 +1810,7 @@ def car():
 
 
 if __name__ == "__main__":
-    generators = {"fixtures": lambda: model_library("fixtures"), "trees": lambda: model_library("trees"), "houses": lambda: model_library("houses"),
+    generators = {"uturn": uturn, "fixtures": lambda: model_library("fixtures"), "trees": lambda: model_library("trees"), "houses": lambda: model_library("houses"),
                   "etc": toll_plaza, "neighborhood": neighborhood, "rural": rural, "kei-car": car, "junction": junction, "multilane": lambda: junction(True)}
     parser = ArgumentParser()
     parser.add_argument("asset", choices=generators, nargs="?")

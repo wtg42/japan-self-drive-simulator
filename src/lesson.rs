@@ -71,6 +71,10 @@ enum Event {
     TollExit,
     TollOpen,
     TollChoose,
+    UturnSignal,
+    UturnSpeed,
+    UturnYield,
+    UturnLane,
 }
 use Event::*;
 
@@ -335,6 +339,31 @@ impl Lesson {
                 }
             } else if lateral <= W - 0.1 {
                 self.fail(OffLane);
+            }
+        }
+    }
+
+    fn uturn(&mut self, t: &Tick, cars: &[Traffic]) {
+        let pose = t.p.pose;
+        let turned_right = pose.heading.sin() < -0.15;
+        if self.stage == 0. && (pose.z < -0.6 || turned_right) {
+            self.assess(0, t.indicator, UturnSignal);
+            self.assess(1, t.p.speed.abs() <= 15. / 3.6, UturnSpeed);
+            self.assess(2, cars.iter().all(|car| car.z >= 10.), UturnYield);
+            self.stage = 2.;
+        }
+        if self.stage == 2. {
+            let reversed = pose.heading.cos() < -0.96;
+            if pose.z >= 9. && reversed && t.p.speed > 0. {
+                self.assess(
+                    3,
+                    pose.x - t.edge() > 0. && pose.x + t.edge() < 7.2,
+                    UturnLane,
+                );
+                self.stage = 3.;
+            } else if pose.z < -9. || pose.x.abs() > 9. {
+                self.assess(3, false, UturnLane);
+                self.stage = 3.;
             }
         }
     }
@@ -899,6 +928,7 @@ extern "C" fn advance_lesson(
                     4 => s.green_right(&t, d, cars),
                     5 => s.rural(&t, d, cars),
                     6 => s.toll(&t, lane),
+                    7 => s.uturn(&t, cars),
                     _ => unreachable!(),
                 }
             })

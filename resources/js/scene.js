@@ -403,8 +403,8 @@ function tollEquipment(scene) {
   };
 }
 
-export async function createScene(container, wide=false, multilane=false, rural=false, etc=false) {
-  const standalone=rural || etc;
+export async function createScene(container, wide=false, multilane=false, rural=false, etc=false, uturn=false) {
+  const standalone=rural || etc || uturn;
   const scene = new THREE.Scene();
   // Keep the side view consistent, limiting vertical zoom on narrow screens.
   const halfWidth = Math.tan(THREE.MathUtils.degToRad(47));
@@ -416,9 +416,9 @@ export async function createScene(container, wide=false, multilane=false, rural=
   container.append(renderer.domElement);
 
   const loader = new GLTFLoader();
-  const streetAsset = etc ? 'etc' : rural ? 'rural' : multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
+  const streetAsset = uturn ? 'uturn' : etc ? 'etc' : rural ? 'rural' : multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
   const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
-    loader.loadAsync(`/assets/${streetAsset}.glb?v=shared-2`).then(async map => {
+    loader.loadAsync(`/assets/${streetAsset}.glb?v=${rural ? "rural-corner-1" : "shared-2"}`).then(async map => {
       await placeScenery(map.scene,loader);
       return map;
     }),
@@ -431,7 +431,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
   scene.add(street.scene, car);
   springScene(scene, renderer, street.scene, car, materials, sky, standalone);
   if (rural) ruralSignage(scene);
-  else if (!wide && !etc) addSignage(scene);
+  else if (!wide && !standalone) addSignage(scene);
   if (!standalone) addHorizon(scene);
   captureStreet(scene, renderer, car, wide || standalone ? 0 : road.lotRight, road.drivewayZ);
   let asphalt;
@@ -481,7 +481,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
 
   // The reflection capture ran before the parked cars were in place.
   renderer.shadowMap.needsUpdate = true;
-  const updateMirror = rearView(scene,renderer,car,wide || rural,rural);
+  const updateMirror = rearView(scene,renderer,car,wide || rural || uturn,rural || uturn);
 
   function resize() {
     const { clientWidth: width, clientHeight: height } = container;

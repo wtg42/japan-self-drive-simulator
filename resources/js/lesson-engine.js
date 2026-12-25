@@ -63,6 +63,10 @@ const messages = [
   '離開收費站後請保持原車道直行。',
   'ETC 感應成功，確認欄杆開啟再通過。',
   '前方 150 公尺分岔，兩側匝道皆可通行。',
+  '開始迴轉前請打右方向燈。',
+  '開始迴轉時請先降到 15 km/h 以下。',
+  '右方左轉車尚未離開迴轉範圍。',
+  '請完成右迴轉，駛入反方向的左側車道。',
 ];
 
 function targetLine(car) {
@@ -165,7 +169,7 @@ function syncCrossing(car,s) {
 // final pose and road layout with Rust without copying either a second time.
 export function advanceLesson(car,input,dt,frame) {
   const {junction:j,light}=car;
-  const id = car.etc ? 6 : car.rural ? 5 : car.pedestrian ? 4 : j ? 3 : light?.route ? 2 : light ? 1 : 0;
+  const id = car.uturn ? 7 : car.etc ? 6 : car.rural ? 5 : car.pedestrian ? 4 : j ? 3 : light?.route ? 2 : light ? 1 : 0;
   const vehicles = trackedCars(car,frame.traffic);
   const ptr = engine.lesson_traffic(vehicles.length,frame.parked);
   const state = engine.lesson_state();

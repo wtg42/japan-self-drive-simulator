@@ -10,5 +10,6 @@
   "roadStartZ": 57,
   "roadEndZ": -151,
   "etc": { "start": 45, "entry": -30, "bar": -46, "exit": -52, "straightEnd": -70, "fork": -220, "signOffsets": [85, 14], "curve": 0.006, "center": 2.4, "halfWidth": 1.8 },
+  "uturn": { "start": 24, "laneCenter": 3.6, "halfWidth": 7.2, "crossHalfWidth": 3.6 },
   "rural": { "start": 35, "stops": [-8, -73], "finish": -103 }
 }
