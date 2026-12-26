@@ -110,11 +110,11 @@ test('skipping the stop and checks still allows finishing and a clean replay', (
 
 test('stationary steering holds its angle and stops at either lock', () => {
   const car = createDrive();
-  drive(car, { left: true }, 90);
+  drive(car, { left: true }, 45);
   assert.equal(car.steering, 270);
   drive(car, {}, 180);
   assert.equal(car.steering, 270);
-  drive(car, { left: true }, 90);
+  drive(car, { left: true }, 45);
   assert.equal(car.steering, 540);
   drive(car, { right: true }, 360);
   assert.equal(car.steering, -540);
@@ -224,12 +224,16 @@ test('right stalk selects one blinking indicator, repeats cancel it and steering
   assert.equal(car.signal, null);
 });
 
-test('left stalk starts wiping and parks after the sweep independently of the signal', () => {
+test('mouse stalk actions start and stop the wipers independently of keyboard input', () => {
   const car = createDrive();
-  drive(car, { ShiftLeft: true, ControlRight: true }, 1);
+  drive(car, { ShiftLeft: true }, 1);
+  assert.equal(car.wiping, false);
+  drive(car, { wiperOn: true, ControlRight: true }, 1);
   drive(car, {}, 15);
   assert.ok(car.wiping && car.wiperPhase > 0);
-  drive(car, { ControlLeft: true }, 1);
+  drive(car, { ControlLeft: true, toggleSteeringSpeed: true }, 1);
+  assert.equal(car.wiping, true);
+  drive(car, { wiperOff: true }, 1);
   assert.equal(car.wiping, false);
   assert.ok(car.wiperPhase > 0);
   drive(car, {}, 90);
@@ -367,13 +371,14 @@ test('indicator cancellation follows actual steering, not the mouse target', () 
 });
 
 test('a right turn across both lanes can finish the same exercise', () => {
-  const car = createDrive();
+  const car = createDrive(() => .5);
   drive(car, { accelerate: true }, 245);
   drive(car, { handbrake: true }, 95);
   drive(car, { lookLeft: true }, 10);
   drive(car, { lookRight: true }, 10);
-  drive(car, { accelerate: true, right: true }, 141);
-  drive(car, { accelerate: true }, 167);
+  drive(car, { accelerate: true }, 45);
+  drive(car, { accelerate: true, right: true }, 78);
+  drive(car, { accelerate: true }, 185);
   assert.equal(car.stage, 2);
   assert.equal(car.turn, 'right');
   assert.ok(car.x > 0 && Math.cos(car.heading) < -.94);
@@ -490,7 +495,7 @@ test('keyboard and mouse share dynamic centering and hold at rest', () => {
     for (const useMouse of [true,false]) {
       const car = {...createDrive(), stage:2};
       if (useMouse) drive(car, {mouseTurn:1/3}, 1);
-      else drive(car, {left:true}, 60);
+      else drive(car, {left:true}, 30);
       assert.equal(car.steering, 180);
       car.speed = speed;
       stepDrive(car, {}, 1 / 60);
@@ -502,51 +507,58 @@ test('keyboard and mouse share dynamic centering and hold at rest', () => {
   }
 });
 
-test('switching keys doubles steering through center until the opposite lock', () => {
+test('each steering speed stays fixed in either direction and through reversals', () => {
   for (const hz of [30,60,144]) {
     for (const sign of [1,-1]) {
-      const car = createDrive();
       const first = sign > 0 ? {left:true} : {right:true};
       const reverse = sign > 0 ? {right:true} : {left:true};
-      const hold = (input, seconds) => {
-        for (let i = 0; i < hz * seconds; i++) stepDrive(car, input, 1/hz);
-      };
-      hold(first, 1);
-      assert.equal(car.steering, sign * 180);
-      hold(reverse, 1);
-      assert.equal(car.steering, -sign * 180);
-      hold(reverse, 1);
-      assert.equal(car.steering, -sign * 540);
-      assert.equal(car.keyCounter, false);
+      for (const rate of [360,180]) {
+        const car = createDrive();
+        if (rate === 180) stepDrive(car, {toggleSteeringSpeed:true}, 1/hz);
+        const hold = (input, seconds) => {
+          for (let i = 0; i < hz * seconds; i++) stepDrive(car, input, 1/hz);
+        };
+        hold(first, .5);
+        assert.equal(car.steering, sign * rate / 2);
+        hold(reverse, 1);
+        assert.equal(car.steering, -sign * rate / 2);
+        hold(reverse, 3);
+        assert.equal(car.steering, -sign * 540);
+      }
     }
   }
 });
 
-test('a short neutral gap permits reversal but letting go cancels a boost', () => {
+test('a speed toggle applies immediately and persists through a neutral gap and a mouse gesture', () => {
   const car = createDrive();
   drive(car, {left:true}, 30);
-  drive(car, {}, 2);
+  assert.equal(car.steering, 180);
+  drive(car, {left:true,toggleSteeringSpeed:true}, 1);
+  assert.equal(car.steering, 183);
+  drive(car, {left:true}, 3);
+  assert.equal(car.steering, 192);
   drive(car, {right:true}, 1);
-  assert.equal(car.steering, 84);
+  assert.equal(car.steering, 189);
   drive(car, {}, 2);
-  drive(car, {right:true}, 1);
-  assert.equal(car.steering, 81);
-  drive(car, {left:true,right:true}, 1);
-  assert.equal(car.steering, 81);
+  assert.equal(car.steering, 189);
   drive(car, {mouseTurn:.5}, 1);
   drive(car, {left:true}, 1);
   assert.equal(car.steering, 273);
+  drive(car, {right:true,toggleSteeringSpeed:true}, 1);
+  assert.equal(car.steering, 267);
+  drive(car, {left:true,right:true}, 1);
+  assert.equal(car.steering, 267);
 });
 
-test('once the moving car self-centers, the other key starts at normal speed', () => {
+test('once the moving car self-centers, the other key starts at the selected speed', () => {
   const car = createDrive();
-  drive(car, {left:true}, 10);
+  drive(car, {left:true}, 5);
   drive(car, {accelerate:true}, 72);
   assert.ok(Math.abs(car.steering) > 0);
   drive(car, {accelerate:true}, 1);
   assert.equal(car.steering, 0);
   drive(car, {right:true}, 1);
-  assert.equal(car.steering, -3);
+  assert.equal(car.steering, -6);
 });
 
 test('automatic centering slows to a stop at constant speed across frame rates', () => {

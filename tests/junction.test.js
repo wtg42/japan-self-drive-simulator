@@ -106,8 +106,10 @@ test('the full keyboard route passes every check from 60 m out with real AI traf
   run(car,190,gas);
   run(car,1,{...gas,ControlRight:true});
   run(car,49,{...gas,lookRight:true});
-  run(car,60,right);
-  run(car,62,left);
+  run(car,1,{...right,toggleSteeringSpeed:true});
+  run(car,59,right);
+  run(car,1,{...left,toggleSteeringSpeed:true});
+  run(car,61,left);
   run(car,26,right);
   run(car,277,gas);
   run(car,105,{handbrake:true});
@@ -116,8 +118,10 @@ test('the full keyboard route passes every check from 60 m out with real AI traf
   run(car,966);
   assert.equal(car.light.arrow,'right');
   run(car,152,gas);
-  run(car,122,right);
-  run(car,210,left);
+  run(car,1,{...right,toggleSteeringSpeed:true});
+  run(car,121,right);
+  run(car,1,{...left,toggleSteeringSpeed:true});
+  run(car,209,left);
   assert.equal(car.stage,3);
   assert.deepEqual(lessonPoints(car),Array(8).fill(1));
 });

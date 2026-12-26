@@ -75,6 +75,8 @@ enum Event {
     UturnSpeed,
     UturnYield,
     UturnLane,
+    UturnPocket,
+    UturnNoArrow,
 }
 use Event::*;
 
@@ -343,25 +345,60 @@ impl Lesson {
         }
     }
 
-    fn uturn(&mut self, t: &Tick, cars: &[Traffic]) {
+    fn uturn(&mut self, t: &Tick, d: f64, cars: &[Traffic]) {
         let pose = t.p.pose;
+        let road = &t.road.uturn;
+        if self.stage == 0. && d <= 0. {
+            self.assess(5, self.arrow == RIGHT, UturnNoArrow);
+            self.assess(
+                4,
+                pose.x - t.edge() >= -road.lane_width && pose.x + t.edge() <= 0.,
+                UturnPocket,
+            );
+        }
         let turned_right = pose.heading.sin() < -0.15;
-        if self.stage == 0. && (pose.z < -0.6 || turned_right) {
+        // A driver can turn soon after the stop line and return without
+        // reaching the centre of the intersection.
+        if self.stage == 0. && (pose.z < -0.6 || (d <= 0. && turned_right)) {
             self.assess(0, t.indicator, UturnSignal);
             self.assess(1, t.p.speed.abs() <= 15. / 3.6, UturnSpeed);
-            self.assess(2, cars.iter().all(|car| car.z >= 10.), UturnYield);
+            let side_line = 2. * road.lane_width + road.side_stop_offset;
+            let clear = cars.iter().enumerate().all(|(i, car)| {
+                if car.z >= 10. {
+                    return true;
+                }
+                if i < 3 {
+                    car.x - L >= side_line && (car.speed == 0. || self.cross != GREEN)
+                } else {
+                    self.arrow != STRAIGHT && car.z + L <= -road.stop_line
+                }
+            });
+            self.assess(2, clear, UturnYield);
             self.stage = 2.;
         }
         if self.stage == 2. {
-            let reversed = pose.heading.cos() < -0.96;
-            if pose.z >= 9. && reversed && t.p.speed > 0. {
-                self.assess(
-                    3,
-                    pose.x - t.edge() > 0. && pose.x + t.edge() < 7.2,
-                    UturnLane,
-                );
+            let lane = road.lane_width;
+            let cross = road.cross_half_width;
+            let lateral = t.edge();
+            let min_x = pose.x - lateral;
+            let max_x = pose.x + lateral;
+            let depth = pose.heading.cos().abs() * L + pose.heading.sin().abs() * W;
+            // The zebra crossing ends 1.3 m before the stop line on this arm.
+            let cleared = pose.z - depth >= road.stop_line - 1.3;
+            let reversed = pose.heading.cos() < -0.9;
+            // Both return lanes share the same direction. Crossing their divider
+            // while straightening must not leave a completed U-turn running.
+            let in_lane = min_x >= 0. && max_x <= 2. * lane;
+
+            // Finish once the whole car has returned beyond the zebra crossing.
+            if cleared && reversed && in_lane && t.p.speed >= 0. {
+                self.assess(3, true, UturnLane);
                 self.stage = 3.;
-            } else if pose.z < -9. || pose.x.abs() > 9. {
+            } else if (cleared && reversed && max_x <= 0.)
+                || pose.z >= cross + 4. * lane
+                || pose.z < -(cross + L + lane)
+                || pose.x.abs() > 3. * lane
+            {
                 self.assess(3, false, UturnLane);
                 self.stage = 3.;
             }
@@ -928,7 +965,7 @@ extern "C" fn advance_lesson(
                     4 => s.green_right(&t, d, cars),
                     5 => s.rural(&t, d, cars),
                     6 => s.toll(&t, lane),
-                    7 => s.uturn(&t, cars),
+                    7 => s.uturn(&t, d, cars),
                     _ => unreachable!(),
                 }
             })

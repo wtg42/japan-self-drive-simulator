@@ -19,6 +19,8 @@ async function loadSimulation() {
     road.lotLeft, road.lotRight, road.lotDepth, road.stopX, road.roadStartZ, road.roadEndZ);
   const {entry,exit,center,halfWidth,straightEnd,fork}=road.etc;
   instance.exports.configure_toll(entry,exit,center,halfWidth,straightEnd,fork);
+  const {laneWidth,crossHalfWidth,pocketStart,pocketFull,stopLine,sideStopOffset,queueGap}=road.uturn;
+  instance.exports.configure_uturn(laneWidth,crossHalfWidth,pocketStart,pocketFull,stopLine,sideStopOffset,queueGap);
   return instance;
 }
 
@@ -113,9 +115,12 @@ export function simulate(car, parked, input, dt) {
   } else if (car.junction && !car.rural && !car.etc && !car.uturn) {
     phase = car.light.arrow==='straight' ? 2 : car.light.arrow==='right' ? 3 : 1;
   }
+  const uturnFlow = car.uturn
+    ? (car.light.opposingPhase==='green' ? 1
+      : car.light.crossPhase==='green' || car.light.crossArrow==='left' ? 2 : 0) : 0;
   const result = engine.step(parked.length, car.x, car.z, car.heading, car.speed,
-    car.steering, car.throttleTime, car.stage, activePedal, turn, car.keyCounter, input.mouseTurn ?? NaN, dt, car.rebound, car.light?.branch ?? NaN, phase,
-    Boolean(car.light?.followerExpectsPass), Boolean(car.light && !car.light.route && !car.junction)) / 8;
+    car.steering, car.throttleTime, car.stage, activePedal, turn, car.lowSteeringSpeed, input.mouseTurn ?? NaN, dt, car.rebound, car.light?.branch ?? NaN, phase,
+    Boolean(car.light?.followerExpectsPass), Boolean(car.light && !car.light.route && !car.junction),uturnFlow) / 8;
 
   for (let i = 0, p = base; i < count; i++, p += vehicleSize) {
     const moving = i >= parked.length;
@@ -204,7 +209,8 @@ export function bindCockpitMouse(view, getHub, pick, press) {
     if (Math.abs(event.clientX-grip.x) >= threshold) grip.moved = true;
     if (grip.fired || Math.abs(dy) < threshold) return;
     grip.fired = true;
-    press((dy < 0 ? 'Shift' : 'Control') + (grip.part === 'signal' ? 'Right' : 'Left'));
+    if (grip.part === 'signal') press(dy < 0 ? 'ShiftRight' : 'ControlRight');
+    else press(dy < 0 ? 'wiperOn' : 'wiperOff');
   });
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     view.addEventListener(name, event => {

@@ -7,7 +7,7 @@
   <link rel="icon" href="data:,">
   <title>日本自駕練習 | Japan Drive</title>
   <link rel="stylesheet" href="/build/game.css?v=braking-1">
-  <script type="module" src="/build/game.js?v=uturn-1"></script>
+  <script type="module" src="/build/game.js?v=uturn-scoring-1"></script>
 </head>
 <body>
   <header class="top">
@@ -42,7 +42,7 @@
             <div class="steering-readout">
               <span class="scene-chip"><span></span>住宅街・停車場出口</span>
               <strong id="wheel-angle">正中 0°</strong>
-              <span id="steering-input">無輸入</span>
+              <span id="steering-input">高速 · 360°/s</span>
             </div>
             <div class="steering-track" aria-hidden="true"><i></i><b></b></div>
           </div>
@@ -62,6 +62,7 @@
         <div class="control-bar" aria-label="快捷鍵">
           <span><strong>建議操作</strong>　左手用鍵盤開車，右手用滑鼠撥桿。</span>
           <span><kbd>A</kbd> 左轉 <kbd>D</kbd> 右轉</span>
+          <span><kbd>左 Shift</kbd> 切換轉向速度</span>
           <span><kbd>W</kbd> 前進 <kbd>S</kbd> 停穩後倒車</span>
           <span><kbd>Space</kbd> 煞車</span>
           <span><kbd>P</kbd> 切換手煞車</span>
@@ -112,7 +113,7 @@
         <dt>W ／ ↑</dt><dd>向前加速</dd>
         <dt>Space</dt><dd>按住平穩煞車，停穩後保持靜止</dd>
         <dt>S ／ ↓</dt><dd>完全停穩後按住倒車。前進中按下無法煞車，請停穩後重新按下。</dd>
-        <dt>鍵盤轉向</dt><dd>按住 A 或 ← 向左打方向盤，按住 D 或 → 向右打。輕點可微調，按住越久轉得越多，左右各可轉 540°。一般每秒轉 180°，換按反方向鍵時加快至每秒 360°，直到放開或打滿。</dd>
+        <dt>鍵盤轉向</dt><dd>按住 A 或 ← 向左打方向盤，按住 D 或 → 向右打，左右各可轉 540°。預設高速每秒 360°，按一下左 Shift 切換到低速每秒 180°，再按一下切回高速。往左右打方向盤都使用目前選定的速度。</dd>
         <dt>滑鼠撥桿</dt><dd>在右撥桿按住左鍵，上撥打左轉燈，下撥打右轉燈，不拖曳直接點一下可讓撥桿回中並關閉方向燈，同向再撥一次也可取消。左撥桿上撥開雨刷，下撥關雨刷。每次按住只撥一次，放開後才能換操作區域。</dd>
         <dt>滑鼠轉向</dt><dd>游標移到方向盤上變成手掌時，按住左鍵左右拖曳。以盤心為準，往左打左、往右打右。從盤心到橫條右端的一半是右轉 270°，到最右端是 540°。停在原處就保持目標角度，拖回盤心可主動回正。</dd>
         <dt>操作範圍</dt><dd>按住方向盤後可拖出輪圈，經過撥桿也不會誤觸。拖曳方向盤時優先使用滑鼠，放開後才能改用鍵盤轉向。</dd>
@@ -122,7 +123,7 @@
         <dt>P</dt><dd>按一下拉起手煞車，再按一下放下。起步前請確認已放下。</dd>
         <dt>Q ／ E</dt><dd>按住看左或看右，放開後回正</dd>
         <dt>右撥桿・方向燈</dt><dd>按右 Shift 上撥打左轉燈，按右 Ctrl 下撥打右轉燈。再按同鍵可取消，轉彎後方向盤回正也會自動取消。</dd>
-        <dt>左撥桿・雨刷</dt><dd>按左 Shift 上撥開啟雨刷，按左 Ctrl 下撥關閉。雨刷會完成這一趟再歸位。</dd>
+        <dt>左撥桿・雨刷</dt><dd>用滑鼠按住左撥桿，上撥開啟、下撥關閉。關閉時雨刷會完成這一趟再歸位。</dd>
         <dt>第 1 關評分</dt><dd>從 0 分開始。停穩、確認來車並安全轉彎、靠左行駛 18 公尺，各得 1 分。全程無碰撞再得 1 分，滿分 4 分。撞到停放車輛仍可繼續，撞到道路上的車輛則立即結束，保留已得分數。</dd>
         <dt>第 2 關評分</dt><dd>綠燈跟車起步。黃燈亮起時若能安全停車，請在白線前 2 公尺內停穩 1 秒，等綠燈再走。若已太近而無法安全停車，可確認安全後通過。黃燈越線後停在路口會失去號誌分。靠左直行 18 公尺，全程避免碰撞。本關起點距停止線 90 公尺，最高時速 40 公里。每次練習的轉黃時機可能不同。請自行判斷，勿盲目跟隨前車。停得太遠時，請慢慢靠近白線再停穩，才能取得停車分。</dd>
         <dt>03 B 變換車道</dt><dd>在直行道起步，按右 Ctrl 打右燈，切入前 5 秒內按住 E 至少 0.35 秒。確認右側車距，切入中央右轉專用道後再停穩。碰撞結束時會區分未通過及未測項目。</dd>

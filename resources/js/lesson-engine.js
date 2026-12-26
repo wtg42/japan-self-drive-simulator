@@ -65,8 +65,10 @@ const messages = [
   '前方 150 公尺分岔，兩側匝道皆可通行。',
   '開始迴轉前請打右方向燈。',
   '開始迴轉時請先降到 15 km/h 以下。',
-  '右方左轉車尚未離開迴轉範圍。',
-  '請完成右迴轉，駛入反方向的左側車道。',
+  '右方或對向來車尚未離開迴轉範圍。',
+  '請完成右迴轉，駛入反方向任一同向車道並轉正。',
+  '請從靠中央的右轉專用道開始迴轉。',
+  '右轉箭頭尚未亮起就越過停止線。',
 ];
 
 function targetLine(car) {
@@ -177,6 +179,9 @@ export function advanceLesson(car,input,dt,frame) {
   const s = new Float64Array(engine.memory.buffer,state,81);
   s[80]=Number(Boolean(light?.earlyAmber));
   s[79]=Number(Boolean(light?.followerExpectsPass));
+  if (car.uturn) {
+    s[39]=phases.indexOf(light.crossArrow==='left' ? 'green' : light.crossPhase);
+  }
   for (let i=0,p=0;i<vehicles.length;i++,p+=9) {
     const v=vehicles[i];
     if (i>=frame.traffic.length) {

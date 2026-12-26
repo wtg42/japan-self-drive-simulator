@@ -9,8 +9,8 @@ const RURAL: u32 = 9;
 const W: f64 = 0.78;
 const L: f64 = 1.8;
 const LOCK: f64 = 540.;
-const KEYBOARD_RATE: f64 = 180.;
-const KEYBOARD_COUNTER_RATE: f64 = KEYBOARD_RATE * 2.;
+const KEYBOARD_LOW_RATE: f64 = 180.;
+const KEYBOARD_HIGH_RATE: f64 = 360.;
 const MAX_CENTERING_RATE: f64 = 180.;
 const SERVICE_BRAKE: f64 = 4.752;
 const MOUSE_RATE: f64 = 364.5;
@@ -54,8 +54,53 @@ extern "C" fn configure_toll(
 }
 
 #[derive(Default)]
+struct Uturn {
+    lane_width: f64,
+    cross_half_width: f64,
+    pocket_start: f64,
+    pocket_full: f64,
+    stop_line: f64,
+    side_stop_offset: f64,
+    queue_gap: f64,
+}
+
+impl Uturn {
+    fn extra_width(&self, z: f64) -> f64 {
+        if z < 0. {
+            return 0.;
+        }
+        self.lane_width
+            * ((self.pocket_start - z) / (self.pocket_start - self.pocket_full)).clamp(0., 1.)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn configure_uturn(
+    lane_width: f64,
+    cross_half_width: f64,
+    pocket_start: f64,
+    pocket_full: f64,
+    stop_line: f64,
+    side_stop_offset: f64,
+    queue_gap: f64,
+) {
+    FRAME.with_borrow_mut(|f| {
+        f.road.uturn = Uturn {
+            lane_width,
+            cross_half_width,
+            pocket_start,
+            pocket_full,
+            stop_line,
+            side_stop_offset,
+            queue_gap,
+        }
+    });
+}
+
+#[derive(Default)]
 struct Road {
     toll: Toll,
+    uturn: Uturn,
     lane: f64,
     exit: f64,
     width: f64,
@@ -71,7 +116,19 @@ impl Road {
     fn contains(&self, pose: Pose, branch: f64, junction: u32) -> bool {
         let Pose { x, z, heading } = pose;
         if junction == UTURN {
-            return (x.abs() < 7.2 - W && z.abs() < 65.) || (z.abs() < 3.6 - W && x.abs() < 45.);
+            let road = &self.uturn;
+            let width = heading.cos().abs() * W + heading.sin().abs() * L;
+            let depth = heading.cos().abs() * L + heading.sin().abs() * W;
+            let half = 2. * road.lane_width;
+            // The widened approach meets the cross street, so use the narrower
+            // edge only when the footprint reaches the road beyond the junction.
+            let extra = if z - depth >= -road.cross_half_width {
+                road.extra_width((z + depth).max(0.))
+            } else {
+                0.
+            };
+            return (x - width > -half - extra && x + width < half && z.abs() < 65.)
+                || (z.abs() + depth < road.cross_half_width && x.abs() < 45.);
         }
         if junction == ETC {
             let p = &self.toll;
@@ -159,9 +216,9 @@ extern "C" fn constants() -> *const f64 {
         L,
         W,
         LOCK,
-        KEYBOARD_RATE,
+        KEYBOARD_LOW_RATE,
         MAX_CENTERING_RATE,
-        KEYBOARD_COUNTER_RATE,
+        KEYBOARD_HIGH_RATE,
     ];
     VALUES.as_ptr()
 }
@@ -194,6 +251,7 @@ extern "C" fn configure(
     FRAME.with_borrow_mut(|f| {
         f.road = Road {
             toll: Toll::default(),
+            uturn: Uturn::default(),
             lane,
             exit,
             width,
@@ -502,32 +560,59 @@ impl Vehicle {
 }
 
 impl Frame {
-    fn uturn_traffic(&mut self, dt: f64) {
-        let Some(car) = self.cars.first_mut() else {
-            return;
-        };
-        if car.wait == 0. && self.player.pose.z > 16. {
-            return;
-        }
-        let radius = 3.6;
-        let to_arc = 22. - (3.6 + radius);
+    fn uturn_traffic(&mut self, flow: u32, dt: f64) {
+        let road = &self.road.uturn;
+        let radius = road.lane_width;
+        let return_lane = radius * 1.5;
         let arc_length = radius * std::f64::consts::FRAC_PI_2;
-        car.speed = car.cruise;
-        car.action = Action::Cruise as u8 as f64;
-        car.wait += car.speed * dt;
-        let turn_distance = (car.wait - to_arc).max(0.);
-        let angle = turn_distance.min(arc_length) / radius;
-        let next = Pose {
-            x: 22. - car.wait.min(to_arc) - radius * angle.sin(),
-            z: 1.8 + radius * (1. - angle.cos()) + (turn_distance - arc_length).max(0.),
-            heading: std::f64::consts::FRAC_PI_2 + angle,
-        };
-        if self.player.pose.intersects(next, 0.) {
-            car.pose = car
-                .pose
-                .before_contact(next, |p| self.player.pose.intersects(p, 0.));
-            self.player.impact(0);
-        } else {
+        for (i, car) in self.cars.iter_mut().enumerate() {
+            let from_right = i < 3;
+            let green = flow == if from_right { 2 } else { 1 };
+            let cross_start = 2. * radius + road.side_stop_offset + L + 0.2
+                + i as f64 * road.queue_gap;
+            let opposite_start = road.stop_line + L + 0.2 + if i == 5 { road.queue_gap } else { 0. };
+            // A released platoon clears the junction on a light change. Recycle it
+            // from beyond the far end of its approach after its green has ended.
+            let previous = car.wait;
+            if car.pose.z >= 73. {
+                if !green {
+                    car.wait = if from_right {
+                        -(49. - cross_start + i as f64 * road.queue_gap)
+                    } else {
+                        -(72. - road.stop_line - L - 0.2)
+                    };
+                }
+            } else if green || car.wait > 0. {
+                car.wait += car.cruise * dt;
+            } else if car.wait < 0. {
+                car.wait = (car.wait + car.cruise * dt).min(0.);
+            }
+            car.speed = if car.wait > previous { car.cruise } else { 0. };
+            car.braking = (car.wait == 0. && !green) as u8 as f64;
+            car.action = Action::Cruise as u8 as f64;
+            let next = if from_right {
+                let to_arc = cross_start - (return_lane + radius);
+                let turn_distance = (car.wait - to_arc).max(0.);
+                let angle = turn_distance.min(arc_length) / radius;
+                Pose {
+                    x: cross_start - car.wait.min(to_arc) - radius * angle.sin(),
+                    z: radius * (1.5 - angle.cos()) + (turn_distance - arc_length).max(0.),
+                    heading: std::f64::consts::FRAC_PI_2 + angle,
+                }
+            } else {
+                Pose {
+                    x: if i == 3 { radius / 2. } else { return_lane },
+                    z: car.wait - opposite_start,
+                    heading: std::f64::consts::PI,
+                }
+            };
+            if self.player.pose.intersects(next, 0.) {
+                car.pose = car
+                    .pose
+                    .before_contact(next, |p| self.player.pose.intersects(p, 0.));
+                self.player.impact(i);
+                return;
+            }
             car.pose = next;
         }
     }
@@ -643,7 +728,7 @@ impl Player {
         stage: u32,
         pedals: u32,
         turn: f64,
-        key_counter: bool,
+        low_steering_speed: bool,
         mouse: f64,
         branch: f64,
         junction: u32,
@@ -678,11 +763,7 @@ impl Player {
         let wheel = if mouse.is_finite() {
             mouse.clamp(-1., 1.) * LOCK
         } else if turn != 0. {
-            let rate = if key_counter {
-                KEYBOARD_COUNTER_RATE
-            } else {
-                KEYBOARD_RATE
-            };
+            let rate = if low_steering_speed { KEYBOARD_LOW_RATE } else { KEYBOARD_HIGH_RATE };
             approach(self.steering, turn * LOCK, rate * dt)
         } else if self.speed != 0. {
             approach(
@@ -751,7 +832,7 @@ extern "C" fn step(
     stage: u32,
     pedals: u32,
     turn: f64,
-    key_counter: bool,
+    low_steering_speed: bool,
     mouse: f64,
     dt: f64,
     rebound: f64,
@@ -759,6 +840,7 @@ extern "C" fn step(
     phase: u32,
     expects_pass: bool,
     signal_lesson: bool,
+    uturn_flow: u32,
 ) -> *const Player {
     FRAME.with_borrow_mut(|f| {
         f.player = Player {
@@ -772,7 +854,7 @@ extern "C" fn step(
         };
         // 4 holds opposing traffic until the approach trigger, 5 releases both lanes.
         if phase == UTURN {
-            f.uturn_traffic(dt);
+            f.uturn_traffic(uturn_flow, dt);
         } else if phase > 0 {
             if phase != 4 && phase != ETC {
                 let signal = match phase {
@@ -795,7 +877,7 @@ extern "C" fn step(
                 stage,
                 pedals,
                 turn,
-                key_counter,
+                low_steering_speed,
                 mouse,
                 branch,
                 phase,

@@ -4,6 +4,7 @@ import * as drive from '../resources/js/driving.js';
 
 test('the active WebAssembly engine reproduces the 180°/s turn and braking trajectory', () => {
   const car = drive.createDrive(() => .8);
+  drive.stepDrive(car, {toggleSteeringSpeed:true}, 0);
   for (const [frames,input] of [[140,{accelerate:true}],[42,{accelerate:true,left:true}],[18,{brake:true}]]) {
     for (let i = 0; i < frames; i++) drive.stepDrive(car, input, 1/60);
   }

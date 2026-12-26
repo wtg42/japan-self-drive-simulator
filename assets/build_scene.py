@@ -765,24 +765,112 @@ def export(name):
 
 def uturn():
     layout = loads((ROOT / "assets" / "lesson_layout.json").read_text())["uturn"]
-    half, cross = layout["halfWidth"], layout["crossHalfWidth"]
+    lane, cross = layout["laneWidth"], layout["crossHalfWidth"]
+    full, start = layout["pocketFull"], layout["pocketStart"]
+    stop = layout["stopLine"]
+    walk = stop - 2.4
+    half = 2*lane
+    side_stops = {-1: half+lane+layout["sideStopOffset"], 1: half+layout["sideStopOffset"]}
+    white = "#f4f0df"
+
+    def stripe(name, x0, z0, x1, z1, width, shade=white, height=.014, material=None):
+        mesh(name, [(x0-width/2,height,z0),(x0+width/2,height,z0),
+                    (x1+width/2,height,z1),(x1-width/2,height,z1)],
+             [(0,3,2,1)], shade, material)
+
+    def shift(z):
+        return lane*min(1,max(0,(start-z)/(start-full)))
+
+    def sidewalk(x, z, width, length):
+        detail("Corner sidewalk",(x,.013,z),(width,.13,length),"#b2afa4","Concrete")
+
+    def kerb(near, far, ramp, edge, side, along_main):
+        for a,b in ((near,ramp-1.25),(ramp+1.25,far)):
+            if b > a:
+                center = side*(a+b)/2
+                position = (edge,center) if along_main else (center,edge)
+                size = (.24,b-a) if along_main else (b-a,.24)
+                detail("Kerb beside crossing",(position[0],.056,position[1]),
+                       (size[0],.13,size[1]),"#918e84","Kerb")
+
     detail("Ground",(0,-.27,0),(220,.38,240),"#819354","Grass")
     detail("Main road",(0,-.06,0),(2*half,.12,140),"#686971","Asphalt")
     detail("Side road",(0,-.062,0),(96,.12,2*cross),"#686971","Asphalt")
+    for z0,z1,w0,w1 in ((cross,full,lane,lane),(full,start,lane,0)):
+        mesh("Widened approach", [(-half-w0,0,z0),(-half,0,z0),
+                                 (-half,0,z1),(-half-w1,0,z1)],
+             [(0,3,2,1)] if w1 else [(0,2,1)], "#686971", "Asphalt")
+
+    for z0,z1 in ((stop,full),(full,start),(start,70)):
+        stripe("Approach shoulder",-half-shift(z0)+.14,z0,-half-shift(z1)+.14,z1,.13)
+        stripe("Approach verge",-half-shift(z0)-.8,z0,-half-shift(z1)-.8,z1,
+               1.25,"#879553",-.003,"Grass")
+    stripe("Right-turn lane line",-lane,stop,-lane,12,.12)
+    for z in range(14,int(start)-2,4):
+        stripe("Right-turn entry dash",-shift(z),z,-shift(z+1.8),z+1.8,.12)
+
+    turn_arrow = [(-.10,1.8),(.10,1.8),(.10,-.43),(.48,-.43),(.48,-.07),
+                  (1.18,-.54),(.48,-1.01),(.48,-.65),(-.10,-.65)]
+    through_arrow = [(-.10,1.8),(.10,1.8),(.10,-.82),(.55,-.52),
+                     (0,-1.97),(-.55,-.52),(-.10,-.82)]
+    for z in (13,21):
+        for index,points in enumerate((turn_arrow,through_arrow,through_arrow)):
+            center = -lane*(index+.5)
+            mesh("Right arrow" if index == 0 else "Through arrow",
+                 [(center+x,.024,z+d) for x,d in points],[tuple(range(len(points)))],white)
+
     for side in (-1,1):
-        for z in range(7,69,5):
+        width = half + (lane if side > 0 else 0)
+        approach = width if side > 0 else half
+        detail("Main stop line",(-side*approach/2,.018,side*stop),
+               (approach-.30,.022,.27),white)
+        count = round((width+half)/.78)
+        spacing = (width+half)/count
+        for i in range(count):
+            x = -width+(i+.5)*spacing
+            detail("Main zebra stripe",(x,.018,side*walk),(.43,.022,2.2),white)
+        for z in range(12,69,5):
             center = side*z
             detail("Center dash",(0,.008,center),(.11,.012,2.6),"#eae1ca")
-            for edge in (-half,half):
-                detail("Edge stripe",(edge+(.14 if edge<0 else -.14),.009,center),
-                       (.13,.012,5),"#f4f0df")
+            detail("Through divider",(lane,.014,center),(.11,.012,2.6),white)
+            if side > 0:
+                stripe("Through divider",-lane-shift(z-1.3),z-1.3,
+                       -lane-shift(z+1.3),z+1.3,.11)
+            else:
+                detail("Through divider",(-lane,.014,center),(.11,.012,2.6),white)
         for x in (-1,1):
+            widened = x < 0 and side > 0
+            edge = half + (lane if widened else 0)
+            branch_walk = side_stops[x] - 2.4
+            sidewalk(x*(edge+.69),side*(cross+16)/2,1.38,16-cross)
+            sidewalk(x*(edge+1.38+21)/2,side*(cross+.69),21-edge-1.38,1.38)
+            kerb(cross,16,walk,x*(edge+.12),side,True)
+            kerb(edge+.24,21,branch_walk,side*(cross+.12),x,False)
+            detail("Main crossing tactile paving",(x*(edge+.56),.082,side*walk),
+                   (.4,.012,1.48),"#d5a435","Tactile paving")
+            detail("Side crossing tactile paving",(x*branch_walk,.082,side*(cross+.56)),
+                   (1.48,.012,.4),"#d5a435","Tactile paving")
             for z in (13,26,39,52):
-                house(x*13,side*z,5.2,7.4,1,"#e6d9c1","#4d5358").location.x += x*6.2
-                tree(x*9,side*(z+4),pink=z==26)
-            detail("Corner verge",(x*(half+.8),-.04,side*35),(1.25,.075,60),"#879553","Grass")
-        for x in range(8,48,5):
-            detail("Side center dash",(side*x,.008,0),(2.6,.012,.11),"#eae1ca")
+                house(x*13,side*z,5.2,7.4,1,"#e6d9c1","#4d5358").location.x += x*(
+                    6.2 + (shift(z) if widened else 0))
+                tree(x*(9+(shift(z+4) if widened else 0)),side*(z+4),pink=z==26)
+            if x > 0 or side < 0:
+                detail("Edge stripe",(x*(half-.14),.009,side*(70+stop)/2),
+                       (.13,.012,70-stop),white)
+                detail("Corner verge",(x*(half+.8),-.04,side*35),(1.25,.075,60),"#879553","Grass")
+
+        branch_stop = side_stops[side]
+        branch_walk = branch_stop - 2.4
+        detail("Side stop line",(side*branch_stop,.018,side*cross/2),
+               (.27,.022,cross-.30),white)
+        for i in range(-4,5):
+            detail("Side zebra stripe",(side*branch_walk,.018,i*.78),(2.2,.022,.43),white)
+        for curb in (-1,1):
+            detail("Side shoulder",(side*(48+branch_stop)/2,.009,curb*(cross-.14)),
+                   (48-branch_stop,.012,.13),white)
+        for x in range(13,48,5):
+            if x-1.3 >= branch_stop:
+                detail("Side center dash",(side*x,.008,0),(2.6,.012,.11),"#eae1ca")
     export("uturn")
 
 

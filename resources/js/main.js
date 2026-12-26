@@ -1,7 +1,7 @@
 import './game.css';
 import {
-  simulation, createDrive, lessonFromSearch, lessonPoints, lessonScore, lineDistance, mergePending, mouseDragTurn, bindCockpitMouse, moveMouseDrag, meterWidth,
-  steeringMeter, stepDrive,
+  simulation, createDrive, lessonFromSearch, lessonPoints, lessonScore, lineDistance, mergePending, bindCockpitMouse, moveMouseDrag, meterWidth,
+  steeringMeter, advanceDrive,
 } from './driving.js';
 import { createScene } from './scene.js';
 
@@ -98,16 +98,18 @@ const etc = {
   tip:'沖繩自動車道 E58', advice:'往名護是北上（日文「下り」），往那霸是南下（日文「上り」）。注意看板上那霸寫作「那覇」。本關為模擬配置，實際交流道請依現場標示行駛。',
 };
 const uturn = {
-  id:'uturn', title:'U 型迴轉', heading:'右方來車左轉，何時可以迴轉？',
-  intro:'在無號誌路口向右迴轉。右方車輛會左轉進入你要駛入的車道，等它通過再轉。',
-  description:'先開右方向燈並減速，確認右方來車已駛離迴轉區，再向右迴轉 180 度。',
+  id:'uturn', title:'U 型迴轉', heading:'看號誌、等車流，再迴轉',
+  intro:'切入靠中央的右轉專用道。在停止線前等右轉箭頭，確認來車已清空路口再迴轉。',
+  description:'打右方向燈並切入右轉專用道。等右轉箭頭亮起後，先禮讓右方依左轉箭頭通行的車輛，確認安全再低速迴轉。',
   items:[
     ['右方向燈','開始迴轉前打右方向燈。'],
     ['低速迴轉','開始迴轉時不超過 15 km/h。'],
-    ['禮讓左轉車','等右方車輛駛離迴轉範圍。'],
-    ['轉入正確車道','轉正後沿反方向的左側車道前行。'],
+    ['禮讓車流','等右方左轉車和對向直行車離開迴轉範圍。'],
+    ['迴轉後轉正','在反方向任一同向車道內轉正，讓車尾通過斑馬線。'],
+    ['從右轉專用道開始','確認右後方安全，切入靠中央的右轉專用道再迴轉。'],
+    ['等右轉箭頭','右轉箭頭亮起後才越過停止線。'],
   ],
-  tip:'先確認來車去向',advice:'右側車輛的左轉路線會與你重疊。等它通過後再轉。15 km/h 是本關練習標準。',
+  tip:'右轉箭頭亮起，仍須確認來車',advice:'右方車輛可能同時依左轉箭頭通行。先禮讓左轉車，確認路口與斑馬線淨空後再迴轉。',
 };
 const lessons = [parking, signal, arrowStraight, rightTurn, greenRight, rural, etc, uturn];
 const isJunction = item => item === rightTurn || item === greenRight;
@@ -146,6 +148,25 @@ function updateSignalHud() {
     signalHud.children[1].textContent = '';
     const text = `${fast ? '超速' : '限速'} 30 km/h · ${status}`;
     if (signalHud.lastElementChild.textContent !== text) signalHud.lastElementChild.textContent = text;
+    return;
+  }
+  if (car.uturn) {
+    signalHud.hidden = mode !== 'driving';
+    if (signalHud.hidden) return;
+    const crossed = car.junction.checks[5]!==null;
+    const straightening = Math.cos(car.heading)<-.78 && car.steering < -90;
+    const rightArrow = light.arrow==='right';
+    const straightArrow = light.arrow==='straight';
+    const status = car.stage===2 ? (straightening ? '開始回正方向盤' : '轉正後讓車尾通過斑馬線')
+      : light.crossArrow==='left' ? '禮讓右方左轉車，淨空後再迴轉'
+      : crossed ? '觀察兩條對向車道，淨空後再迴轉'
+      : rightArrow ? '確認路口淨空再迴轉' : '停止線前等右轉箭頭';
+    const distance = crossed ? '' : ` · ${Math.max(0,lineDistance(car)).toFixed(1)} m`;
+    signalHud.dataset.phase = car.stage===2 ? 'passed' : light.phase;
+    signalHud.children[1].textContent = car.stage===0 ? (rightArrow ? '→' : straightArrow ? '↑' : '') : '';
+    const label = rightArrow ? '紅燈＋右轉箭頭' : straightArrow ? '直行箭頭' : phases[light.phase];
+    const text = car.stage===2 ? status : `${label} · ${status}${distance}`;
+    if (signalHud.lastElementChild.textContent!==text) signalHud.lastElementChild.textContent=text;
     return;
   }
   const hidden = !light || mode !== 'driving';
@@ -194,7 +215,8 @@ const controls = {
 const handbrakeLamp = find('handbrake-lamp');
 const handbrakeButton = find('handbrake-toggle');
 let toggleHandbrake = false;
-const stalkKeys = new Set(['ShiftLeft', 'ControlLeft', 'ShiftRight', 'ControlRight']);
+let toggleSteeringSpeed = false;
+const stalkKeys = new Set(['ShiftRight', 'ControlRight']);
 const stalkPresses = new Set();
 const keys = new Set();
 const pointers = new Map();
@@ -214,9 +236,8 @@ let otherView;
 
 // Keep the modal controls independent of the simulation input.
 function clearControls() {
-  car.keyCounter = false;
-  car.lastKeySide = 0;
   toggleHandbrake = false;
+  toggleSteeringSpeed = false;
   keys.clear();
   stalkPresses.clear();
   pointers.clear();
@@ -280,6 +301,7 @@ function reset(play = false) {
   clearControls();
   notice.textContent = '';
   mode = play ? 'driving' : 'ready';
+  lastTime = performance.now();
   if (play) overlay.hidden = true;
   else showOverlay(lesson.title, lesson.description, '開始練習 →');
 }
@@ -296,6 +318,7 @@ function begin() {
   if (!render) return;
   if (mode === 'complete' || mode === 'crashed') reset(true);
   mode = 'driving';
+  lastTime = performance.now();
   overlay.hidden = true;
   viewport.classList.add('hub-meter');
   start.blur();
@@ -324,7 +347,7 @@ function displayLesson() {
   find('title').nextElementSibling.textContent = lesson.intro;
   find('lesson-title').textContent = lesson.title;
   find('safety').querySelector('strong').textContent = isSignal ? '全程無碰撞（含路緣）' : '全程無碰撞';
-  document.querySelector('.scene-chip').lastChild.textContent = lesson===uturn ? '無號誌路口・U 型迴轉' : lesson===etc ? '高速入口・ETC 卡已插入' : lesson===rural ? '田間道路・靠左直行' : isJunction(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
+  document.querySelector('.scene-chip').lastChild.textContent = lesson===uturn ? '號誌路口・U 型迴轉' : lesson===etc ? '高速入口・ETC 卡已插入' : lesson===rural ? '田間道路・靠左直行' : isJunction(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
   document.querySelector('.tip strong').textContent = lesson.tip;
   document.querySelector('.tip p').textContent = lesson.advice;
   find('objectives').replaceChildren(...lesson.items.map(()=>template.cloneNode(true)));
@@ -350,6 +373,11 @@ dialog.addEventListener('close', () => {
 });
 window.addEventListener('keydown', (event) => {
   if (dialog.open || event.altKey || event.metaKey) return;
+  if (mode === 'driving' && event.code === 'ShiftLeft') {
+    event.preventDefault();
+    if (!event.repeat) toggleSteeringSpeed = !toggleSteeringSpeed;
+    return;
+  }
   if (mode === 'driving' && stalkKeys.has(event.code)) {
     event.preventDefault();
     if (!event.repeat) stalkPresses.add(event.code);
@@ -374,14 +402,7 @@ window.addEventListener('keydown', (event) => {
     }
   }
 });
-window.addEventListener('keyup', (event) => {
-  if (!keys.delete(event.code)) return;
-  // A release and re-press can happen between two simulation frames.
-  const action = controls[event.code];
-  if ((action === 'left' || action === 'right') && ![...keys].some(key => controls[key] === action)) {
-    car.keyCounter = false;
-  }
-});
+window.addEventListener('keyup', (event) => keys.delete(event.code));
 window.addEventListener('blur', pause);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause();
@@ -411,14 +432,15 @@ for (const button of find('touch-controls').querySelectorAll('button')) {
 }
 
 function frame(time) {
-  const dt = Math.min((time - lastTime) / 1000, 0.05);
+  const dt = Math.max(0, (time - lastTime) / 1000);
   lastTime = time;
   const drag = mouse.wheel;
   let glance = 0;
   let steeringKeys = 0;
   if (mode === 'driving') {
-    const input = { toggleHandbrake, mouseTurn: drag ? mouseDragTurn(drag, car.steering, dt) : undefined };
+    const input = { toggleHandbrake, toggleSteeringSpeed };
     toggleHandbrake = false;
+    toggleSteeringSpeed = false;
     for (const code of stalkPresses) input[code] = true;
     stalkPresses.clear();
     for (const key of keys) input[controls[key]] = true;
@@ -428,19 +450,20 @@ function frame(time) {
     glance = Number(Boolean(input.lookLeft)) - Number(Boolean(input.lookRight));
     const stage = car.stage;
     const pending = mergePending(car);
-    const checks = car.junction?.checks.indexOf(null);
+    const checks = car.junction?.checks.join();
     const failures = car.failed.size;
     const collisions = car.collisions;
     const lookedLeft = car.lookedLeft;
     const lookedRight = car.lookedRight;
-    stepDrive(car, input, dt);
+    advanceDrive(car, input, dt, drag);
     if (car.event) message(car.event);
+    else if (input.toggleSteeringSpeed) message(car.lowSteeringSpeed ? '鍵盤轉向已切換為低速' : '鍵盤轉向已切換為高速');
     else if (!car.rural && (lookedLeft !== car.lookedLeft || lookedRight !== car.lookedRight)) {
       if (car.lookedLeft && car.lookedRight) message('已確認左右。左轉看近側，右轉等雙向都有空檔。');
       else if (car.lookedLeft) message('已看左，接著看右。');
       else message('已看右，接著看左。');
     }
-    if (checks !== car.junction?.checks.indexOf(null) || pending !== mergePending(car) || car.stage !== stage || car.failed.size !== failures || car.collisions !== collisions) updateProgress();
+    if (checks !== car.junction?.checks.join() || pending !== mergePending(car) || car.stage !== stage || car.failed.size !== failures || car.collisions !== collisions) updateProgress();
     if (car.junction && (car.crashed || car.stage===3)) {
       clearControls();
       mode = car.crashed ? 'crashed' : 'complete';
@@ -455,7 +478,8 @@ function frame(time) {
         showOverlay('誤入一般車道',car.junction.reasons[0],'再練習一次 →','選道未通過');
       } else if (car.junction.blocked) {
         showOverlay('阻擋橫向來車，未通過', car.junction.reasons[4], '再練習一次 →','路口未淨空');
-      } else showOverlay(car.junction.pedestrianHit ? '與行人碰撞' : car.crashed ? '碰撞，練習結束' : '練習結果', summary, '再練習一次 →',
+      } else showOverlay(car.junction.pedestrianHit ? '與行人碰撞' : car.crashed ? '碰撞，練習結束'
+        : car.uturn && points.every(point=>point===1) ? 'U 型迴轉通過' : '練習結果', summary, '再練習一次 →',
         `通過 ${lessonScore(car)} 項 · 未通過 ${missed.length} 項 · 未測 ${untested} 項`);
     } else if (car.crashed) {
       clearControls();

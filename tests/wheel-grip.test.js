@@ -135,7 +135,7 @@ test('left button locks the initial control until release or cancellation', () =
   assert.deepEqual(presses,[]);
   send('pointercancel',900,200);
   assert.equal(mouse.wheel,null);
-  for (const [x,dy,key] of [[200,-20,'ShiftLeft'],[200,20,'ControlLeft'],[900,-20,'ShiftRight'],[900,20,'ControlRight']]) {
+  for (const [x,dy,key] of [[200,-20,'wiperOn'],[200,20,'wiperOff'],[900,-20,'ShiftRight'],[900,20,'ControlRight']]) {
     send('pointerdown',x,300);
     send('pointermove',center,302);
     assert.equal(presses.includes(key),false);

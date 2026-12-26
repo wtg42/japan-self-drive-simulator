@@ -9,14 +9,19 @@ function run(car,frames,input={}) {
   for (let i=0;i<frames;i++) stepDrive(car,input,1/60);
 }
 
+function steer(car,frames,direction,low) {
+  run(car,1,{...gas,[direction]:true,toggleSteeringSpeed:car.lowSteeringSpeed!==low});
+  run(car,frames-1,{...gas,[direction]:true});
+}
+
 function approach() {
   const car=start();
   run(car,190,gas);
   run(car,1,{...gas,ControlRight:true});
   run(car,49,{...gas,lookRight:true});
-  run(car,60,{...gas,right:true});
-  run(car,62,{...gas,left:true});
-  run(car,26,{...gas,right:true});
+  steer(car,60,'right',true);
+  steer(car,62,'left',false);
+  steer(car,26,'right',false);
   run(car,277,gas);
   run(car,105,{handbrake:true});
   assert.ok(lineDistance(car)>=0 && lineDistance(car)<=2);
@@ -130,8 +135,8 @@ test('a driver can clear the traffic check but still fail to yield at the crossw
 function turn(car,straight,right) {
   run(car,1,{...gas,ControlRight:true});
   run(car,straight-1,gas);
-  run(car,right,{...gas,right:true});
-  run(car,230,{...gas,left:true});
+  steer(car,right,'right',true);
+  steer(car,230,'left',false);
 }
 
 test('a complete keyboard turn after yielding passes all checks in either lane without an arrow',()=>{
@@ -344,8 +349,8 @@ test('keyboard steering can clear the junction from a stopped waiting position o
   run(car,1,{ControlRight:true});
   waitForRed(car);
   run(car,20,gas);
-  run(car,168,{...gas,right:true});
-  run(car,180,{...gas,left:true});
+  steer(car,168,'right',true);
+  steer(car,180,'left',false);
   assert.equal(car.stage,3);
   assert.equal(car.light.crossPhase,'green');
   assert.deepEqual(lessonPoints(car),Array(9).fill(1));

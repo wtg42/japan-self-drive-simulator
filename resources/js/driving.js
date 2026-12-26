@@ -1,9 +1,9 @@
 import {advanceLesson, initialWalkers} from './lesson-engine.js';
 export {lineDistance, mergePending, lessonPoints, lessonScore} from './lesson-engine.js';
-import { constants, simulation, road, simulate, trafficDriver } from './drive-engine.js';
+import { constants, simulation, road, simulate, trafficDriver, mouseDragTurn } from './drive-engine.js';
 export { bindCockpitMouse, simulation, mouseDragTurn, startMouseDrag, moveMouseDrag, meterWidth, road } from './drive-engine.js';
 
-const [carHalfLength, , steeringLock, steeringRate, , keyCounterRate] = constants;
+const [carHalfLength, , steeringLock, lowSteeringRate, , highSteeringRate] = constants;
 const laneCenter = road.laneWidth / 2;
 
 export const parkedVehicles = [
@@ -22,13 +22,43 @@ export function lessonFromSearch(search) {
   return ['parking', 'signal', 'straight', 'right', 'green-right', 'rural', 'etc', 'uturn'].includes(id) ? id : 'parking';
 }
 
+function uturnTraffic() {
+  const {laneWidth,stopLine,sideStopOffset,queueGap}=road.uturn;
+  // Leave a small gap between the lead car's bumper and each stop line.
+  const crossStart=2*laneWidth+sideStopOffset+carHalfLength+.2;
+  const opposingStart=stopLine+carHalfLength+.2;
+  const driver={cruise:6.4,yields:false,emergencyGap:0,deceleration:4};
+  return [
+    ...Array.from({length:3},(_,i)=>({
+      x:crossStart+i*queueGap,z:laneWidth/2,heading:Math.PI/2
+    })),
+    {x:laneWidth/2,z:-opposingStart,heading:Math.PI},
+    {x:1.5*laneWidth,z:-opposingStart,heading:Math.PI},
+    {x:1.5*laneWidth,z:-opposingStart-queueGap,heading:Math.PI},
+  ].map(vehicle=>({...vehicle,speed:0,braking:true,driver}));
+}
+
+function advanceUturnLights(car,dt) {
+  const light=car.light;
+  if (!light.elapsed && car.z>road.uturn.pocketFull+8) return;
+  light.elapsed+=dt;
+  const time=light.elapsed%47;
+  light.crossPhase=time<8 ? 'green' : time<11 ? 'yellow' : 'red';
+  // Traffic from the east can turn left alongside our right arrow.
+  light.crossArrow=time>=28 && time<34 ? 'left' : null;
+  const through=time>=12.5 && time<23.5;
+  light.phase=time>=23.5 && time<26.5 ? 'yellow' : 'red';
+  light.opposingPhase=through ? 'green' : light.phase;
+  light.arrow=through ? 'straight' : time>=28 && time<44 ? 'right' : null;
+}
+
 export function createDrive(random = Math.random, lesson = 'parking') {
   const greenRight = lesson === 'green-right';
   const arrows = lesson === 'right' || lesson === 'straight';
   const car = {
     x: road.startX, z: road.drivewayZ, heading: -Math.PI / 2, speed: 0, steering: 0, crashed: false,
     curbImpact: null, rebound: 0, blockedPedal: 0, handbrake: false, reverseBlocked: false,
-    lastKeySide: 0, keyCounter: false,
+    lowSteeringSpeed: false,
     throttleTime: 0, stage: 0, stopped: 0, lookedLeft: false, lookedRight: false, joining: false,
     turn: null, mergeTraffic: new Set(), farTraffic: new Set(),
     farGap: true, crossedCenter: false, collisions: 0, contacts: new Set(),
@@ -43,12 +73,12 @@ export function createDrive(random = Math.random, lesson = 'parking') {
   };
   if (lesson === 'uturn') {
     car.uturn = true;
-    car.junction = {checks:Array(4).fill(null), reasons:[]};
-    car.x = -road.uturn.laneCenter;
+    car.junction = {checks:Array(6).fill(null), reasons:[]};
+    car.light = {phase:'red',opposingPhase:'red',crossPhase:'red',crossArrow:null,arrow:null,line:road.uturn.stopLine,elapsed:0};
+    car.x = -road.uturn.laneWidth/2;
     car.z = road.uturn.start;
     car.heading = 0;
-    car.traffic = [{x:22,z:1.8,heading:Math.PI/2,speed:0,
-      driver:{cruise:6.4,yields:false,emergencyGap:0,deceleration:4}}];
+    car.traffic = uturnTraffic();
   }
   if (lesson === 'etc') {
     car.etc = (random()<.5 ? -1 : 1)*road.etc.center;
@@ -126,6 +156,7 @@ export function steeringMeter(car, drag, keyboardDirection) {
   const angle = car.steering / steeringLock;
   const input = drag ? Math.max(-1, Math.min(1, drag.turn)) : keyboardDirection;
   const direction = input > 0 ? '左' : '右';
+  const keyboardRate = car.lowSteeringSpeed ? lowSteeringRate : highSteeringRate;
   let label;
   if (drag) {
     const reached = Math.abs(angle - input) < 1e-9;
@@ -138,13 +169,12 @@ export function steeringMeter(car, drag, keyboardDirection) {
     }
   } else if (!input) {
     const rate = Math.round(simulation.exports.centering_rate(car.speed, car.steering));
-    label = !angle ? '無輸入' : !car.speed ? '保持' : `回正 ${rate || '<1'}°/s`;
+    label = !angle ? `${car.lowSteeringSpeed ? '低速' : '高速'} · ${keyboardRate}°/s`
+      : !car.speed ? '保持' : `回正 ${rate || '<1'}°/s`;
   } else if (angle === Math.sign(input)) {
     label = `${direction} 已打滿`;
-  } else if (car.keyCounter) {
-    label = `${direction} 反打 ${keyCounterRate}°/s`;
   } else {
-    label = `${direction} ${steeringRate}°/s`;
+    label = `${direction} ${keyboardRate}°/s`;
   }
   return {angle, input, label};
 }
@@ -171,8 +201,8 @@ function updateStalks(car, input, dt) {
   const level = car.signal === 'left' ? 1 : car.signal === 'right' ? -1 : 0;
   car.signalLever = approach(car.signalLever, level, dt * 9);
 
-  if (input.ShiftLeft || input.ControlLeft) {
-    car.wiping = Boolean(input.ShiftLeft);
+  if (input.wiperOn || input.wiperOff) {
+    car.wiping = Boolean(input.wiperOn && !input.wiperOff);
     car.wiperPulse = 0.22;
   }
   const pulse = car.wiperPulse > 0 ? (car.wiping ? 1 : -1) : 0;
@@ -184,25 +214,36 @@ function updateStalks(car, input, dt) {
   }
 }
 
+export function advanceDrive(car, input, elapsed, drag = null) {
+  if (!Number.isFinite(elapsed) || elapsed < 0) return;
+  // Consume the whole frame, keeping each physics step at most 1/60 second.
+  const steps = Math.max(1, Math.ceil(elapsed * 60));
+  const dt = elapsed / steps;
+  const stepInput = {...input};
+  let event = '';
+  for (let i = 0; i < steps && !car.crashed && car.stage !== 3; i++) {
+    if (drag) stepInput.mouseTurn = mouseDragTurn(drag, car.steering, dt);
+    stepDrive(car, stepInput, dt);
+    if (car.event) event = car.event;
+    // Button presses apply once. Held pedals, steering and glances persist.
+    if (i === 0) {
+      for (const action of ['toggleHandbrake', 'toggleSteeringSpeed', 'ShiftRight',
+        'ControlRight', 'signalCenter', 'wiperOn', 'wiperOff']) {
+        delete stepInput[action];
+      }
+    }
+  }
+  car.event = event;
+}
+
 export function stepDrive(car, input, dt) {
   if (car.crashed || car.stage === 3) return;
   car.event = '';
   if (input.toggleHandbrake) car.handbrake = !car.handbrake;
+  if (input.toggleSteeringSpeed) car.lowSteeringSpeed = !car.lowSteeringSpeed;
   const previous = car.collisions;
-  // Remember the last side during the brief gap between two key presses.
-  const side = Number(Boolean(input.left)) - Number(Boolean(input.right));
-  if (input.mouseTurn !== undefined) {
-    car.lastKeySide = 0;
-    car.keyCounter = false;
-  } else if (!side) {
-    car.keyCounter = false;
-  } else if (side !== car.lastKeySide) {
-    car.keyCounter = car.lastKeySide === -side;
-    car.lastKeySide = side;
-  }
+  if (car.uturn) advanceUturnLights(car,dt);
   const frame = simulate(car, car.junction || car.rural ? [] : parkedVehicles, input, dt);
-  if (!side && car.steering === 0) car.lastKeySide = 0;
-  if (car.steering === side * steeringLock || car.crashed) car.keyCounter = false;
   if (!car.crashed) {
     updateStalks(car, input, dt);
     advanceLesson(car, input, dt, frame);

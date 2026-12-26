@@ -11,5 +11,8 @@ name = "app"
 [dependencies]
 laravel-rust = "0.4"
 
+[workspace]
+members = ["wasm"]
+
 [profile.dev]
 debug = 0

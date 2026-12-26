@@ -62,6 +62,14 @@ function pedestrianSignals(group, shell, metal) {
   };
 }
 
+function signalArrowGeometry() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-.05,-.2);
+  for (const [x,y] of [[.05,-.2],[.05,.02],[.14,-.06],[.21,.015],[0,.22],[-.21,.015],[-.14,-.06],[-.05,.02]]) shape.lineTo(x,y);
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape);
+}
+
 // Local z = 0 is the same stop line used by the lesson's front-bumper check.
 export function signalCrossing(asphalt, wide=false, multilane=false, opposing=false) {
   const group = new THREE.Group();
@@ -150,11 +158,7 @@ export function signalCrossing(asphalt, wide=false, multilane=false, opposing=fa
   board.name = 'arrow-board';
   group.add(board);
   board.add(part(new RoundedBoxGeometry(1.54,.71,.22,3,.085),shell,center,3.07,z+.16));
-  const shape = new THREE.Shape();
-  shape.moveTo(-.05,-.2);
-  for (const [x,y] of [[.05,-.2],[.05,.02],[.14,-.06],[.21,.015],[0,.22],[-.21,.015],[-.14,-.06],[-.05,.02]]) shape.lineTo(x,y);
-  shape.closePath();
-  const glyph = new THREE.ShapeGeometry(shape);
+  const glyph = signalArrowGeometry();
   const led = new THREE.MeshBasicMaterial({color:colors.green,toneMapped:false});
   const arrows = ['straight','right'].map((name,i)=>{
     const x = center + (i-.5)*.69;
@@ -190,6 +194,71 @@ export function signalCrossing(asphalt, wide=false, multilane=false, opposing=fa
     for (const arrow of arrows) arrow.visible = light.arrow === arrow.name;
     const activePhase = opposing ? light.opposingPhase ?? light.phase : light.phase;
     for (const {phase,lens} of lenses) lens.color.setHex(phase===activePhase ? colors[phase] : 0x111b1d);
+  }
+  update(null);
+  return {group,update};
+}
+
+export function uturnSignals() {
+  const group = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({color:0x778284,roughness:.67});
+  const shell = new THREE.MeshStandardMaterial({color:0x243137,roughness:.74});
+  const colors = {green:0x00ffad,yellow:0xffc126,red:0xff3022};
+  const {laneWidth,crossHalfWidth}=road.uturn;
+  const signals = [
+    ['south',0,-2*laneWidth-.8,-laneWidth,7.4,'phase'],
+    ['north',Math.PI,-2*laneWidth-.8,-laneWidth,7.4,'opposingPhase'],
+    ['east',Math.PI/2,-crossHalfWidth-.8,-crossHalfWidth/2,3*laneWidth+4.4,'crossPhase'],
+    ['west',-Math.PI/2,-crossHalfWidth-.8,-crossHalfWidth/2,2*laneWidth+4.4,'crossPhase'],
+  ].map(([name,heading,pole,center,distance,phaseKey])=>{
+    const head=new THREE.Group();
+    head.name=`uturn-signal-${name}`;
+    head.rotation.y=heading;
+    group.add(head);
+    function part(geometry,material,x,y,z) {
+      const mesh=new THREE.Mesh(geometry,material);
+      mesh.position.set(x,y,z-distance);
+      head.add(mesh);
+      return mesh;
+    }
+    part(new THREE.CylinderGeometry(.076,.11,4.8,16),metal,pole,2.4,0);
+    part(new THREE.CylinderGeometry(.13,.15,.46,16),shell,pole,.23,0);
+    part(new THREE.CylinderGeometry(.051,.058,center-pole+.65,16),metal,(pole+center+.65)/2,4.44,0).rotation.z=Math.PI/2;
+    part(new RoundedBoxGeometry(1.65,.64,.22,3,.1),shell,center,4.44,.16);
+    const lamps=Object.entries(colors).map(([phase,color],i)=>{
+      const x=center+(i-1)*.52;
+      part(new THREE.CylinderGeometry(.225,.236,.22,24,1,true),shell,x,4.44,.35).rotation.x=Math.PI/2;
+      const lens=part(new THREE.CircleGeometry(.2,24),new THREE.MeshBasicMaterial({toneMapped:false}),x,4.44,.325);
+      lens.name=phase;
+      return {lens,phase,color};
+    });
+    const arrows=[];
+    const arrowKey = name==='east' ? 'crossArrow' : 'arrow';
+    if (name==='south' || name==='east') {
+      const glyph=signalArrowGeometry();
+      glyph.scale(1.25,1.25,1);
+      const dark=new THREE.MeshBasicMaterial({color:0x091114});
+      const illuminated=new THREE.MeshBasicMaterial({color:colors.green,toneMapped:false});
+      const directions=name==='south' ? ['straight','right'] : ['left'];
+      for (const [i,direction] of directions.entries()) {
+        const x=center+(i-(directions.length-1)/2)*.77;
+        part(new RoundedBoxGeometry(.72,.67,.22,3,.085),shell,x,3.71,.16);
+        part(new THREE.CircleGeometry(.28,24),dark,x,3.71,.28);
+        const arrow=part(glyph,illuminated,x,3.71,.29);
+        if (direction==='right') arrow.rotation.z=-Math.PI/2;
+        if (direction==='left') arrow.rotation.z=Math.PI/2;
+        arrow.name=`${direction}-arrow`;
+        arrows.push({direction,arrow});
+      }
+    }
+    return {lamps,phaseKey,arrowKey,arrows};
+  });
+  function update(light) {
+    for (const {lamps,phaseKey,arrowKey,arrows} of signals) {
+      const active=light?.[phaseKey] ?? 'red';
+      for (const {lens,phase,color} of lamps) lens.material.color.setHex(phase===active ? color : 0x111b1d);
+      for (const {direction,arrow} of arrows) arrow.visible=light?.[arrowKey]===direction;
+    }
   }
   update(null);
   return {group,update};
@@ -418,7 +487,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
   const loader = new GLTFLoader();
   const streetAsset = uturn ? 'uturn' : etc ? 'etc' : rural ? 'rural' : multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
   const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
-    loader.loadAsync(`/assets/${streetAsset}.glb?v=${rural ? "rural-corner-1" : "shared-2"}`).then(async map => {
+    loader.loadAsync(`/assets/${streetAsset}.glb?v=${uturn ? "uturn-signals-1" : rural ? "rural-corner-1" : "shared-2"}`).then(async map => {
       await placeScenery(map.scene,loader);
       return map;
     }),
@@ -439,7 +508,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
     if (mesh.material?.name?.startsWith('Asphalt')) asphalt = mesh.material;
   });
   const toll = etc ? tollEquipment(scene) : null;
-  const crossing = standalone ? null : signalCrossing(asphalt,wide,multilane);
+  const crossing = uturn ? uturnSignals() : standalone ? null : signalCrossing(asphalt,wide,multilane);
   if (crossing) scene.add(crossing.group);
   const opposite = wide ? signalCrossing(asphalt,true,multilane,true) : null;
   if (opposite) {
@@ -451,6 +520,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
   const colors = etc ? [] : ['#596b77', '#a3ac99', '#8c4e43'];
   if (wide) colors.push('#d7a04b');
   if (multilane) colors.push('#e3ded2','#717d8b','#913f34','#f1eee6','#2f5057');
+  if (uturn) colors.push('#d7a04b','#e3ded2','#2f5057');
   const template = etc ? null : trafficModel(car);
   const traffic = colors.map((color) => otherCar(template, color));
   const brakeLights = traffic.map(model => {
@@ -530,7 +600,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
     const vehicles = multilane ? state.traffic.concat(state.crossTraffic) : state.traffic;
     traffic.forEach((model,i) => {
       const v=vehicles[i];
-      model.visible=Boolean(v && Math.abs(v.z)<115 && Math.abs(v.x)<(rural ? 51 : 79));
+      model.visible=Boolean(v && Math.abs(v.z)<(uturn ? 70 : 115) && Math.abs(v.x)<(uturn ? 48 : rural ? 51 : 79));
     });
     for (const [index, vehicle] of vehicles.entries()) {
       traffic[index].position.set(vehicle.x, 0.018, vehicle.z);

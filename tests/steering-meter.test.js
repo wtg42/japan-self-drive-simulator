@@ -22,12 +22,16 @@ test('steering bar distinguishes target from actual angle and shows current spee
   assert.match(full.label,/364\.5°\/s/);
 });
 
-test('both keyboard directions show fixed input, release distinguishes hold from return', () => {
+test('both keyboard directions show the selected speed and release distinguishes hold from return', () => {
   const car = driving.createDrive();
-  for (const direction of [1,-1]) {
-    const value = driving.steeringMeter(car,null,direction);
-    assert.equal(value.input,direction);
-    assert.match(value.label,/180°\/s/);
+  for (const [mode,rate] of [['高速',360],['低速',180]]) {
+    assert.equal(driving.steeringMeter(car,null,0).label,`${mode} · ${rate}°/s`);
+    for (const [direction,label] of [[1,'左'],[-1,'右']]) {
+      const value = driving.steeringMeter(car,null,direction);
+      assert.equal(value.input,direction);
+      assert.equal(value.label,`${label} ${rate}°/s`);
+    }
+    driving.stepDrive(car,{toggleSteeringSpeed:true},1/60);
   }
   car.steering = 90;
   assert.equal(driving.steeringMeter(car,null,0).input,0);
@@ -64,13 +68,14 @@ test('raw offsets beyond full lock cannot exceed the normal limit', () => {
   assert.ok(angle-next <= 364.5*.05);
 });
 
-test('keyboard countersteering shows the doubled rate and clears on release', () => {
+test('keyboard countersteering shows the selected rate while the wheel is off center', () => {
   const car = driving.createDrive();
   driving.stepDrive(car, {right:true}, 1/60);
+  driving.stepDrive(car, {right:true}, 1/60);
   driving.stepDrive(car, {left:true}, 1/60);
-  assert.match(driving.steeringMeter(car,null,1).label, /左 反打 360°\/s/);
+  assert.equal(driving.steeringMeter(car,null,1).label,'左 360°/s');
   driving.stepDrive(car, {}, 1/60);
   assert.equal(driving.steeringMeter(car,null,0).label,'保持');
-  driving.stepDrive(car, {left:true}, 1/60);
+  driving.stepDrive(car, {left:true,toggleSteeringSpeed:true}, 1/60);
   assert.equal(driving.steeringMeter(car,null,1).label,'左 180°/s');
 });

@@ -208,8 +208,10 @@ test('a right turn across the oncoming lane can physically finish on the left of
   const car=arrowStop('right');
   run(car,12);
   run(car,152/60,{accelerate:true});
-  run(car,122/60,{accelerate:true,right:true});
-  run(car,200/60,{accelerate:true,left:true});
+  run(car,1/60,{accelerate:true,right:true,toggleSteeringSpeed:true});
+  run(car,121/60,{accelerate:true,right:true});
+  run(car,1/60,{accelerate:true,left:true,toggleSteeringSpeed:true});
+  run(car,199/60,{accelerate:true,left:true});
   assert.equal(car.stage,3);
   assert.ok(car.x>=8 && car.z<car.light.branch);
   assert.deepEqual(lessonPoints(car).slice(4),[1,1,1,1]);
