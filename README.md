@@ -1,16 +1,19 @@
 # Japan Drive｜日本自駕練習
 
-Japan Drive 是在瀏覽器執行的 3D 日本自駕模擬器。透過七個關卡練習靠左行駛、判讀號誌、變換車道、路口禮讓，以及通過 ETC 收費站。
+Japan Drive 是在瀏覽器執行的 3D 日本自駕模擬器。八個關卡涵蓋靠左行駛、箭頭號誌、變換車道、路口禮讓、U 型迴轉和 ETC 通行。
 
 ## 畫面預覽
 
-### 選擇練習關卡
+| 雙線道・箭頭直行 | U 型迴轉・禮讓左轉車 |
+| --- | --- |
+| ![車輛停在左側直行道的停止線前，號誌亮起直行箭頭](docs/screenshots/driving.png) | ![迴轉前從車內向右查看左轉車流，畫面顯示禮讓提示](docs/screenshots/uturn.png) |
 
-![關卡選擇頁面，顯示七個日本自駕練習關卡](docs/screenshots/lessons.png)
+<details>
+<summary>查看八個練習關卡</summary>
 
-### 紅綠燈直行
+![關卡選擇頁面，顯示八個日本自駕練習關卡](docs/screenshots/lessons.png)
 
-![紅綠燈直行關卡的第一人稱駕駛畫面](docs/screenshots/driving.png)
+</details>
 
 ## 技術架構
 
