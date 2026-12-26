@@ -1,6 +1,6 @@
 //! Stateless lesson rules. JS supplies one snapshot after the vehicle step, so
 //! restarting, cloning or alternating lessons never shares simulation history.
-use super::{FRAME, L, Player, Road, W};
+use super::{ARROW_JUNCTION_HALF_WIDTH, FRAME, L, Player, Road, W};
 use std::cell::RefCell;
 
 const RED: f64 = 0.;
@@ -11,6 +11,8 @@ const STRAIGHT: f64 = 1.;
 const RIGHT: f64 = 2.;
 const CYCLE: f64 = 64.;
 const ZEBRA_CLEARANCE: f64 = 4.325 + 2. * L;
+// Far edge of the zebra crossing in junction.glb (-5.52 - 2.35/2).
+const ARROW_FAR_ZEBRA_EDGE: f64 = -6.695;
 const CROSSING: f64 = 10.43;
 const LAST: f64 = 24.5;
 
@@ -514,16 +516,17 @@ impl Lesson {
             return;
         }
         self.elapsed += dt;
-        // The first green lasts 9.6 or 11.933 seconds on the 90 m approach.
+        // Following the leader at the lesson limit, the first green ends
+        // roughly 37 m or 11 m from the stop line. Later green cycles last 12 s.
         // Arrow exercises still wait four seconds after the initial stop.
         let time = self.elapsed
             + 1e-9
             + if arrows {
                 -4.
             } else if self.early_amber != 0. {
-                2.4
+                12. - 6.65
             } else {
-                1. / 15.
+                12. - 8.95
             };
         self.phase = RED;
         self.arrow = 0.;
@@ -550,8 +553,13 @@ impl Lesson {
     }
     fn straight(&mut self, t: &Tick, d: f64, arrows: bool) {
         let p = t.p;
-        let half = t.road.lane / 2.;
-        let lane = (p.pose.x + half).abs() <= half - W + 0.08;
+        let lane = if arrows {
+            // The two approach lanes are centred at -3 (through) and 0 (right).
+            (p.pose.x + 3.).abs() + t.edge() <= 1.5
+        } else {
+            let half = t.road.lane / 2.;
+            (p.pose.x + half).abs() <= half - W + 0.08
+        };
         let aligned = p.forward_z < -0.94;
         let previous = self.phase;
         if arrows || self.elapsed > 0. || p.speed > 0. {
@@ -628,18 +636,22 @@ impl Lesson {
                     self.notify(StoppedBeyond);
                 }
             }
-            if arrows && p.pose.x >= 4. {
+            if arrows && p.pose.x.abs() >= ARROW_JUNCTION_HALF_WIDTH {
                 self.fail(WrongDirection);
                 if self.entry != RIGHT {
                     self.failed = (self.failed as u32 | 2) as f64;
                 }
                 self.stage = 3.;
-            } else if !lane {
-                self.fail(OffStraight);
-            } else if aligned && p.speed > 0. {
-                self.distance = self.distance.max(self.line + L - p.pose.z);
-                if self.distance >= 18. {
-                    self.stage = 3.;
+            } else {
+                if !lane {
+                    self.fail(OffStraight);
+                }
+                if aligned && p.speed > 0. && (lane || arrows) {
+                    self.distance = self.distance.max(self.line + L - p.pose.z);
+                    let rear_z = p.pose.z + p.forward_z.abs() * L + p.forward_x.abs() * W;
+                    if self.distance >= 18. && (!arrows || rear_z <= ARROW_FAR_ZEBRA_EDGE) {
+                        self.stage = 3.;
+                    }
                 }
             }
         }

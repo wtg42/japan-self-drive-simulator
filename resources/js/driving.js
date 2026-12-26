@@ -102,12 +102,15 @@ export function createDrive(random = Math.random, lesson = 'parking') {
     car.heading = 0;
   }
   if (arrows || lesson === 'signal') {
-    const line = arrows ? arrowLine : signalLine;
-    car.x = -laneCenter;
-    car.z = line + carHalfLength + (arrows ? 22 : 90);
+    // The arrow exercises share the wider junction asset. Its nearest
+    // painted stop-line edge is at z=8 and the through lane is centred at x=-3.
+    const line = arrows ? 8 : signalLine;
+    const approachDistance = lesson === 'right' ? 60 : arrows ? 22 : 90;
+    car.x = arrows ? -3 : -laneCenter;
+    car.z = line + carHalfLength + approachDistance;
     car.heading = 0;
     car.light = {line, phase:'red', elapsed:0};
-    if (arrows) Object.assign(car.light, {route:lesson, branch:branchZ, arrow:null});
+    if (arrows) Object.assign(car.light, {route:lesson, branch:0, arrow:null});
   }
   if (lesson === 'signal') {
     car.light.phase='green';
@@ -134,10 +137,6 @@ export function createDrive(random = Math.random, lesson = 'parking') {
     car.pedestrian = car.pedestrians[0];
   }
   if (lesson === 'right') {
-    car.x = -3;
-    car.light.line = 8;
-    car.light.branch = 0;
-    car.z = car.light.line + carHalfLength + 60;
     car.junction = {
       checks:Array(7).fill(null), reasons:[], looking:0, recent:0, entered:false, unsafe:false,
     };
@@ -243,7 +242,7 @@ export function stepDrive(car, input, dt) {
   if (input.toggleSteeringSpeed) car.lowSteeringSpeed = !car.lowSteeringSpeed;
   const previous = car.collisions;
   if (car.uturn) advanceUturnLights(car,dt);
-  const frame = simulate(car, car.junction || car.rural ? [] : parkedVehicles, input, dt);
+  const frame = simulate(car, car.junction || car.rural || car.light?.route ? [] : parkedVehicles, input, dt);
   if (!car.crashed) {
     updateStalks(car, input, dt);
     advanceLesson(car, input, dt, frame);

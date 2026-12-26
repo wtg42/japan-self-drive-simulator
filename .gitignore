@@ -6,7 +6,10 @@
 /assets/*.blend1
 /.env.*
 !/.env.example
-/.agents/
+/.agents/**
+!/.agents/skills/
+!/.agents/skills/japan-drive-simulator/
+!/.agents/skills/japan-drive-simulator/SKILL.md
 /.codex/
 /.aws/
 /.openspec/

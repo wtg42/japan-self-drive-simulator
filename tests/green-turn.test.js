@@ -9,20 +9,25 @@ function run(car,frames,input={}) {
   for (let i=0;i<frames;i++) stepDrive(car,input,1/60);
 }
 
-function steer(car,frames,direction,low) {
-  run(car,1,{...gas,[direction]:true,toggleSteeringSpeed:car.lowSteeringSpeed!==low});
-  run(car,frames-1,{...gas,[direction]:true});
+function pace(car,speed,input={}) {
+  run(car,1,{...input,accelerate:car.speed<speed});
+}
+
+function steer(car,frames,direction,low,speed) {
+  pace(car,speed,{[direction]:true,toggleSteeringSpeed:car.lowSteeringSpeed!==low});
+  for(let i=1;i<frames;i++) pace(car,speed,{[direction]:true});
 }
 
 function approach() {
   const car=start();
-  run(car,190,gas);
-  run(car,1,{...gas,ControlRight:true});
-  run(car,49,{...gas,lookRight:true});
-  steer(car,60,'right',true);
-  steer(car,62,'left',false);
-  steer(car,26,'right',false);
-  run(car,277,gas);
+  const mergeSpeed=5;
+  for(let i=0;i<300 && lineDistance(car)>51;i++) pace(car,mergeSpeed);
+  pace(car,mergeSpeed,{ControlRight:true});
+  for(let i=0;i<49;i++) pace(car,mergeSpeed,{lookRight:true});
+  steer(car,66,'right',true,mergeSpeed);
+  steer(car,73,'left',false,mergeSpeed);
+  steer(car,40,'right',false,mergeSpeed);
+  for(let i=0;i<1000 && lineDistance(car)>3.14;i++) pace(car,7.35);
   run(car,105,{handbrake:true});
   assert.ok(lineDistance(car)>=0 && lineDistance(car)<=2);
   assert.deepEqual(lessonPoints(car),[1,1,1,1,null,null,null,null,null]);
@@ -126,24 +131,27 @@ test('a driver can clear the traffic check but still fail to yield at the crossw
   const car=approach();
   while(car.traffic[1].z<7.8 && car.light.elapsed<20) run(car,1);
   assert.ok(Math.abs(car.pedestrian.z)<6);
-  turn(car,239,113);
+  turn(car,-4.5);
   assert.ok(Math.abs(car.pedestrian.z)<5);
   assert.equal(car.stage,3);
   assert.deepEqual(lessonPoints(car).slice(5),[1,0,1,1]);
 });
 
-function turn(car,straight,right) {
-  run(car,1,{...gas,ControlRight:true});
-  run(car,straight-1,gas);
-  steer(car,right,'right',true);
-  steer(car,230,'left',false);
+function turn(car,outboundLane) {
+  const turnSpeed=5;
+  // Shift the turn point for the chosen lane while keeping the same steering inputs.
+  const turnStart=outboundLane+9.25;
+  pace(car,turnSpeed,{ControlRight:car.signal!=='right'});
+  for(let i=0;i<650 && car.z>turnStart;i++) pace(car,turnSpeed);
+  steer(car,129,'right',true,turnSpeed);
+  steer(car,230,'left',false,turnSpeed);
 }
 
 test('a complete keyboard turn after yielding passes all checks in either lane without an arrow',()=>{
-  for(const [straight,right,z] of [[203,117,-1.5],[239,113,-4.5]]) {
+  for(const z of [-1.5,-4.5]) {
     const car=approach();
     run(car,1200);
-    turn(car,straight,right);
+    turn(car,z);
     assert.equal(car.stage,3);
     assert.ok(Math.abs(car.z-z)<.72);
     assert.deepEqual(lessonPoints(car),Array(9).fill(1));
@@ -153,7 +161,7 @@ test('a complete keyboard turn after yielding passes all checks in either lane w
 test('launching straight after the last car can lead to an actual pedestrian collision',()=>{
   const car=approach();
   while(car.traffic[1].z<7.8 && car.light.elapsed<20) run(car,1);
-  turn(car,203,117);
+  turn(car,-1.5);
   assert.ok(car.junction.pedestrianHit);
   assert.equal(lessonPoints(car)[5],1);
   assert.equal(lessonPoints(car)[6],0);
@@ -214,12 +222,12 @@ test('a later walker still requires yielding and can collide after the first has
 });
 
 test('only one continuous opening per cycle earns every check for each keyboard route',()=>{
-  for(const [straight,right] of [[203,117],[239,113]]) {
+  for(const z of [-1.5,-4.5]) {
     const car=approach();
     let openings=0, passing=false;
     for(let i=0;i<256;i++) {
       const attempt=structuredClone(car);
-      turn(attempt,straight,right);
+      turn(attempt,z);
       const passed=attempt.stage===3 && lessonPoints(attempt).every(x=>x===1);
       if(passed && !passing) openings++;
       passing=passed;
@@ -348,9 +356,13 @@ test('keyboard steering can clear the junction from a stopped waiting position o
   Object.assign(car,{x:0,z:3,heading:0,steering:0});
   run(car,1,{ControlRight:true});
   waitForRed(car);
-  run(car,20,gas);
-  steer(car,168,'right',true);
-  steer(car,180,'left',false);
+  const turnSpeed = 5;
+  pace(car,turnSpeed,{right:true,toggleSteeringSpeed:!car.lowSteeringSpeed});
+  for(let i=0;i<250 && car.heading>-1.15;i++) pace(car,turnSpeed,{right:true});
+  assert.ok(car.heading<=-1.15);
+  // Unwind with the faster setting and release near centre.
+  pace(car,turnSpeed,{left:true,toggleSteeringSpeed:car.lowSteeringSpeed});
+  for(let i=0;i<300 && car.stage!==3;i++) pace(car,turnSpeed,{left:car.steering < -6});
   assert.equal(car.stage,3);
   assert.equal(car.light.crossPhase,'green');
   assert.deepEqual(lessonPoints(car),Array(9).fill(1));

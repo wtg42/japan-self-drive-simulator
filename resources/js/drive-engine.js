@@ -108,11 +108,11 @@ export function simulate(car, parked, input, dt) {
   const turn = Number(Boolean(input.left)) - Number(Boolean(input.right));
   // Multilane phases: hold, through, cross. The last two have a variant
   // that holds opposing traffic at its own stop line during a staggered signal.
-  let phase = car.uturn ? 11 : car.etc ? 10 : car.rural ? 9 : 0; // Dedicated straight road with no parking apron.
+  let phase = car.uturn ? 11 : car.etc ? 10 : car.rural ? 9 : 0;
   if (car.junction?.multilane) {
     const stopOpposing = car.light.opposingPhase && car.light.opposingPhase!=='green';
     phase = car.light.elapsed===0 ? 4 : (car.light.crossPhase==='green' ? 6 : 5) + (stopOpposing ? 2 : 0);
-  } else if (car.junction && !car.rural && !car.etc && !car.uturn) {
+  } else if (car.light?.route) {
     phase = car.light.arrow==='straight' ? 2 : car.light.arrow==='right' ? 3 : 1;
   }
   const uturnFlow = car.uturn
@@ -120,7 +120,7 @@ export function simulate(car, parked, input, dt) {
       : car.light.crossPhase==='green' || car.light.crossArrow==='left' ? 2 : 0) : 0;
   const result = engine.step(parked.length, car.x, car.z, car.heading, car.speed,
     car.steering, car.throttleTime, car.stage, activePedal, turn, car.lowSteeringSpeed, input.mouseTurn ?? NaN, dt, car.rebound, car.light?.branch ?? NaN, phase,
-    Boolean(car.light?.followerExpectsPass), Boolean(car.light && !car.light.route && !car.junction),uturnFlow) / 8;
+    Boolean(car.light?.followerExpectsPass),uturnFlow) / 8;
 
   for (let i = 0, p = base; i < count; i++, p += vehicleSize) {
     const moving = i >= parked.length;

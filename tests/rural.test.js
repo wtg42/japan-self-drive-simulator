@@ -38,8 +38,10 @@ test('both rural stops require a continuous three seconds before the stripe',()=
       stepDrive(car,{},1/hz);
       assert.equal(car.stage,i+1);
     }
-    run(car,7.1,{accelerate:true},hz);
-    run(car,4,{},hz);
+    // Hold a cruising speed below the posted limit after clearing both stops.
+    for(let i=0;i<15*hz && car.stage<3;i++) {
+      stepDrive(car,{accelerate:car.speed<7.7},1/hz);
+    }
     assert.equal(car.stage,3);
     assert.equal(lessonScore(car),8);
   }

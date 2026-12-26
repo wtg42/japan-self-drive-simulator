@@ -7,7 +7,7 @@
   <link rel="icon" href="data:,">
   <title>日本自駕練習 | Japan Drive</title>
   <link rel="stylesheet" href="/build/game.css?v=braking-1">
-  <script type="module" src="/build/game.js?v=uturn-scoring-1"></script>
+  <script type="module" src="/build/game.js?v=straight-junction-1"></script>
 </head>
 <body>
   <header class="top">
@@ -47,7 +47,7 @@
             <div class="steering-track" aria-hidden="true"><i></i><b></b></div>
           </div>
           <div class="speed" aria-label="車速"><span id="speed">00</span><small>km/h</small><strong id="handbrake-lamp" role="status" hidden>手煞車已拉起</strong></div>
-          <div id="signal-hud" hidden><i></i><b></b><span></span></div>
+          <div id="signal-hud" hidden><i></i><b></b><strong id="signal-speed-warning" style="color:#ffc18a" hidden>超過 40 km/h</strong><span></span></div>
           <div class="notice" id="notice" aria-live="polite"></div>
           <div class="overlay" id="overlay">
             <div class="overlay-card">
@@ -125,7 +125,7 @@
         <dt>右撥桿・方向燈</dt><dd>按右 Shift 上撥打左轉燈，按右 Ctrl 下撥打右轉燈。再按同鍵可取消，轉彎後方向盤回正也會自動取消。</dd>
         <dt>左撥桿・雨刷</dt><dd>用滑鼠按住左撥桿，上撥開啟、下撥關閉。關閉時雨刷會完成這一趟再歸位。</dd>
         <dt>第 1 關評分</dt><dd>從 0 分開始。停穩、確認來車並安全轉彎、靠左行駛 18 公尺，各得 1 分。全程無碰撞再得 1 分，滿分 4 分。撞到停放車輛仍可繼續，撞到道路上的車輛則立即結束，保留已得分數。</dd>
-        <dt>第 2 關評分</dt><dd>綠燈跟車起步。黃燈亮起時若能安全停車，請在白線前 2 公尺內停穩 1 秒，等綠燈再走。若已太近而無法安全停車，可確認安全後通過。黃燈越線後停在路口會失去號誌分。靠左直行 18 公尺，全程避免碰撞。本關起點距停止線 90 公尺，最高時速 40 公里。每次練習的轉黃時機可能不同。請自行判斷，勿盲目跟隨前車。停得太遠時，請慢慢靠近白線再停穩，才能取得停車分。</dd>
+        <dt>第 2 關評分</dt><dd>綠燈跟車起步。黃燈亮起時若能安全停車，請在白線前 2 公尺內停穩 1 秒，等綠燈再走。若已太近而無法安全停車，可確認安全後通過。黃燈越線後停在路口會失去號誌分。靠左直行 18 公尺，全程避免碰撞。本關起點距停止線 90 公尺，限速 40 km/h。每次練習的轉黃時機可能不同。請自行判斷，勿盲目跟隨前車。停得太遠時，請慢慢靠近白線再停穩，才能取得停車分。</dd>
         <dt>03 B 變換車道</dt><dd>在直行道起步，按右 Ctrl 打右燈，切入前 5 秒內按住 E 至少 0.35 秒。確認右側車距，切入中央右轉專用道後再停穩。碰撞結束時會區分未通過及未測項目。</dd>
         <dt>第 3 關箭頭號誌</dt><dd>先停穩 1 秒，再看下排綠色箭頭。主燈是紅燈時，↑ 只開放直行，→ 只開放右轉。車頭首次越線時判定，越線後改變方向也會檢查。右轉後駛入支路左側。每項 1 分。</dd>
         <dt>04 圓形綠燈右轉</dt><dd>「時差式」表示雙向號誌不同步。本關對向全天禁右轉，對向先轉黃、紅，我方仍亮圓形綠燈。仍要確認最後一輛車已通過或停穩。從直行道起步，打右燈並按住 E 查看右後方，再切入右轉道。沿白色引導虛線右轉。紅燈不可越線。若已在路口內等候右轉，換燈時確認安全後儘速駛離，迫使橫向來車停下會判定不合格。勿妨礙對向直行或左轉車。右側斑馬線有行人正在或準備過街時，停在斑馬線前禮讓。車流和行人會循環出現。確認兩條對向車道都有足夠空檔、斑馬線已清空後再轉入任一同向車道，碰撞車輛或行人會結束練習。</dd>

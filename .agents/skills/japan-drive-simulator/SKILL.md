@@ -1,0 +1,40 @@
+---
+name: japan-drive-simulator
+description: 維護 Japan Drive 的駕駛物理、交通規則、關卡、Three.js 場景與評分。用於加速、轉向、煞車、碰撞、號誌、道路幾何、控制或關卡結算等會影響實際遊玩的變更。
+---
+
+# Japan Drive 開發與驗證
+
+Japan Drive 是日本自駕旅遊的手動駕駛練習。開始前先核對玩家的正常動線，包含起點、操作、預期評分和觸發結算的位置。修正漏判時，保留一條能重現問題的行車路線。
+
+## 定義場景規則
+
+- 分開記錄車輛性能上限、場景操作上限、路段適用速限和關卡評分門檻。調整其中一項時，檢查其他數字與說明是否仍正確。以 ETC 為例，收費車道的減速規則和出站加速屬於兩段不同的判定。
+- 涉及實際交通規則時，以 [e-Gov 道路交通法](https://laws.e-gov.go.jp/law/335AC0000000105)、[道路交通法施行令](https://laws.e-gov.go.jp/law/335CO0000000270)、警察廳或道路營運方為依據。記錄適用日期、路段、車種和標誌。情境自訂的號誌時序和評分門檻應在遊戲說明中標明。例如可查 [新東名指定速限](https://www.pref.shizuoka.jp/police/anzen/kiseka/shisaku2/sokudo110.html) 與 [NEXCO ETC 使用規程](https://www.driveplaza.com/etc/etc_guide/etc_rule/)。
+- 新場景的號誌燈面、AI 車流方向、玩家要禮讓的對象與評分條件須對應。改號誌或路口時，至少走一次可通過的路線，以及一條該被判違規的路線。
+
+## 修改物理、場景或評分
+
+- 車速與位置在 `src/drive_wasm.rs` 以 m/s 和公尺處理，儀表由同一車速乘以 3.6。改極速時也要量測油門曲線實際能否到達目標，檢查高速轉向、煞停距離、碰撞與隔幀越線。`src/powertrain.rs` 以真實車輛的加速里程碑作為調校參考。使用 `tests/vehicle-performance.test.js` 的長直線測試配置驗證極速、煞停和高速轉向。這是自動測試的道路配置。日常關卡以路段規則提示或評分，所有關卡共用車輛性能。
+- `resources/js/driving.js` 將每幀經過時間拆成最多 1/60 秒的模擬步。保持位移、車流與信號計時一致，單次按鍵只在第一步套用，暫停期間不推進。Three.js 的繪製頻率獨立於模擬。[Godot 對物理步與畫面幀的說明](https://docs.godotengine.org/en/4.5/tutorials/physics/interpolation/physics_interpolation_introduction.html)
+- 道路變更需核對 `assets/lesson_layout.json`、`assets/build_scene.py` 生成的 GLB、`resources/js/scene.js` 與 Rust 的可行駛範圍。沿著實際車道走一遍，確認可見的停止線、斑馬線與碰撞、計分位置一致。越線與淨空應依車身投影及行進方向判定。
+- `src/lesson.rs` 決定評分與結束條件，`resources/js/lesson-engine.js` 同步到 JavaScript，`resources/js/main.js` 更新評分面板與結果。單項結果變更時就應反映到 HUD，即使較前面的測項仍待測。測試合法路線的合理變化，例如 U 型迴轉在越線後較早起轉，以及跨同向車道分隔線後完成。
+
+## 選擇驗證範圍
+
+先以 Rust 1.99 的 `wasm32-unknown-unknown` target 執行 `RUSTUP_TOOLCHAIN=1.99.0 npm test`。`pretest` 會先編譯 WASM。改共用物理、控制、時間或評分流程時，驗證八關的相關路線。局部改動可以先集中在受影響的場景。依實際變更選擇案例。
+
+| 關卡 | 可重複驗證的行為 | 測試檔（相對於 repo 根目錄） |
+| --- | --- | --- |
+| 停車場出發 | 停車、查看左右、左右轉出、結算 | `tests/driving.test.js` |
+| 紅綠燈直行 | 前後車距、早黃燈與接近停止線才轉黃、結算 | `tests/signal.test.js` |
+| 箭頭直行 | 停在白線前，等直行箭頭越線並完成 | `tests/signal.test.js` |
+| 切道右轉 | 看右後方、切道、等右箭頭、轉入同向車道 | `tests/junction.test.js` |
+| 圓形綠燈右轉 | 兩條對向車道與行人，以及合法出口 | `tests/green-turn.test.js` |
+| 鄉間小路 | 左側兩次停穩、各自查看與禮讓，及超速判分 | `tests/rural.test.js` |
+| 高速入口・ETC | 選道、減速、欄杆、兩個匝道的結算 | `tests/etc.test.js` |
+| U 型迴轉 | 右方左轉車禮讓、較早起轉、車尾淨空結算 | `tests/uturn.test.js`、`tests/uturn-completion.test.js` |
+
+- 修改時間或輸入時，參考 `tests/frame-timing.test.js`。定速下比較實際一秒的位移與儀表，並檢查低 FPS、暫停恢復、單次切換與碰撞終止。路線測試優先用車速、距離、車頭角度和相位決定何時操作。
+- 對玩家可見的控制、評分或結算變更，使用 `npm run build`（同樣以 Rust 1.99 執行），在 `laravel dev` 或現有本機服務上用 Playwright 驗證。更改 HTML 時重建並重啟 Laravel host，因為 `src/lib.rs` 在編譯時嵌入 HTML。確認實際回應的 HTML、`game.js` 和帶雜湊的 WASM 是同一版。
+- 瀏覽器端以正式關卡頁面、正常起點和玩家輸入驗證。重現漏判時查看測項變化、最終分數、結算畫面與重玩。可以控制測試時鐘或隨機種子以重現路線。能開頁與起步的檢查和完整通關要分別回報。[Playwright 可見行為測試](https://playwright.dev/docs/best-practices) · [Playwright Clock](https://playwright.dev/docs/clock)

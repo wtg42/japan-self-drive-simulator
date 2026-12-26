@@ -14,14 +14,17 @@ function run(car, seconds, input, hz) {
   for (let i = 0; i < seconds * hz; i++) advanceDrive(car, input, 1 / hz);
 }
 
-test('40 km/h covers 11.11 metres per real second at low and high frame rates', () => {
+test('120 km/h covers 33.33 metres per real second at low and high frame rates', () => {
+  // Start at the vehicle's governed speed so the throttle maintains a steady pace.
+  const speed = 120 / 3.6;
   for (const hz of frameRates) {
-    const car = openRoad(40 / 3.6);
+    const car = openRoad(speed);
     const start = car.z;
     run(car, 1, {accelerate: true}, hz);
-    assert.ok(Math.abs(start - car.z - 40 / 3.6) < 1e-8, `${hz} FPS distance`);
-    assert.ok(Math.abs(car.speed * 3.6 - 40) < 1e-8, `${hz} FPS speedometer`);
+    assert.ok(Math.abs(start - car.z - speed) < 1e-8, `${hz} FPS distance`);
+    assert.equal(car.speed, speed, `${hz} FPS speedometer`);
     assert.equal(car.crashed, false);
+    assert.equal(car.collisions, 0);
   }
 });
 

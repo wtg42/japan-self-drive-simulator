@@ -102,27 +102,37 @@ test('right mirror shows both distant and close traffic in the adjacent lane',as
 
 test('the full keyboard route passes every check from 60 m out with real AI traffic',()=>{
   const car=start();
-  const right={...gas,right:true}, left={...gas,left:true};
-  run(car,190,gas);
-  run(car,1,{...gas,ControlRight:true});
-  run(car,49,{...gas,lookRight:true});
-  run(car,1,{...right,toggleSteeringSpeed:true});
-  run(car,59,right);
-  run(car,1,{...left,toggleSteeringSpeed:true});
-  run(car,61,left);
-  run(car,26,right);
-  run(car,277,gas);
-  run(car,105,{handbrake:true});
+  function travelUntil(done, input, limit=1200) {
+    for(let i=0;i<limit && !car.crashed && !done();i++) run(car,1,input());
+    assert.ok(done());
+    assert.equal(car.crashed,false);
+  }
+  const holdSpeed = target => ({accelerate:car.speed<target,brake:car.speed>target+.15});
+  function steerFor(frames, direction, toggle=false) {
+    for(let i=0;i<frames;i++) {
+      run(car,1,{...holdSpeed(4),[direction]:true,toggleSteeringSpeed:toggle && i===0});
+    }
+  }
+
+  travelUntil(()=>car.speed>=4,()=>gas);
+  run(car,1,{...holdSpeed(4),ControlRight:true});
+  for(let i=0;i<49;i++) run(car,1,{...holdSpeed(4),lookRight:true});
+  steerFor(60,'right',true);
+  steerFor(62,'left',true);
+  steerFor(26,'right');
+  travelUntil(()=>lineDistance(car)<=1+car.speed**2/(2*4.752),()=>{
+    const desiredHeading=Math.max(-.25,Math.min(.25,car.x*.4));
+    const desiredSteering=(desiredHeading-car.heading)*540;
+    return {...holdSpeed(6),right:car.steering>desiredSteering+8,left:car.steering<desiredSteering-8};
+  });
+  travelUntil(()=>car.light.arrow==='right',()=>({brake:true}),2400);
+  assert.equal(car.speed,0);
   assert.ok(lineDistance(car)>=0 && lineDistance(car)<=2);
   assert.deepEqual(lessonPoints(car),[1,1,1,1,1,null,null,null]);
-  run(car,966);
-  assert.equal(car.light.arrow,'right');
-  run(car,152,gas);
-  run(car,1,{...right,toggleSteeringSpeed:true});
-  run(car,121,right);
-  run(car,1,{...left,toggleSteeringSpeed:true});
-  run(car,209,left);
-  assert.equal(car.stage,3);
+  travelUntil(()=>car.z<=4.1,()=>holdSpeed(3));
+  travelUntil(()=>car.heading<-.9,()=>({...holdSpeed(3),right:true}));
+  travelUntil(()=>Math.abs(car.steering)<=6,()=>({...holdSpeed(3),left:true}));
+  travelUntil(()=>car.stage===3,()=>holdSpeed(3));
   assert.deepEqual(lessonPoints(car),Array(8).fill(1));
 });
 

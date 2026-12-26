@@ -1,16 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createDrive, lessonPoints, lessonScore, stepDrive, road, lineDistance} from '../resources/js/driving.js';
+import {constants} from '../resources/js/drive-engine.js';
 
 const start = () => createDrive(() => .5, 'signal');
+const suddenAmber = 8.95;
+const exerciseSpeed = 40 / 3.6;
+function paceAtLimit(car, hz) {
+  stepDrive(car, {accelerate: car.speed < exerciseSpeed}, 1 / hz);
+}
 function run(car,seconds,input={},hz=60) {
-  for(let i=0;i<Math.round(seconds*hz);i++) stepDrive(car,input,1/hz);
+  for(let i=0;i<Math.round(seconds*hz);i++) {
+    if (!car.light.route && input.accelerate) paceAtLimit(car, hz);
+    else stepDrive(car,input,1/hz);
+  }
 }
 function atLine() {
   const car=start();
   car.z = car.light.line + 1.8 + 1;
   car.traffic=[]; // Isolate the signal checks from following distance.
-  car.light.elapsed=15.15;
+  car.light.elapsed=suddenAmber+3.2;
   car.light.phase='red';
   return car;
 }
@@ -33,23 +42,31 @@ function reachYellow(car,hz=60) {
   assert.equal(lineDistance(car),90);
   while(car.light.phase==='green' && car.light.elapsed<12 && !car.crashed) {
     const before=car.z;
-    stepDrive(car,{accelerate:true},1/hz);
+    if (car.light.elapsed + 1/hz + 1e-9 >= suddenAmber) stepDrive(car,{accelerate:true},1/hz);
+    else paceAtLimit(car, hz);
     assert.ok(car.z<before);
   }
   assert.equal(car.light.phase,'yellow');
-  assert.ok(Math.abs(car.speed*3.6-40)<1e-6);
+  assert.ok(Math.abs(car.speed*3.6-40)<.6);
   assert.ok(lineDistance(car)>10.8 && lineDistance(car)<11.6);
   assert.ok(car.traffic[0].z-1.8>car.light.line);
   assert.equal(car.light.committed,true);
+}
+
+function brakeNearLine(car, hz) {
+  for (let i=0; i<12*hz && lineDistance(car)>14.4 && !car.crashed; i++) {
+    paceAtLimit(car, hz);
+  }
+  assert.ok(lineDistance(car)>0 && lineDistance(car)<=14.4);
+  assert.equal(car.light.phase,'green');
+  run(car, 5, {brake: true}, hz);
 }
 
 test('braking before yellow stops safely and a green restart earns every point',()=>{
   for(const hz of [30,60,144]){
     const car=start();
     const gas={accelerate:true};
-    run(car,11.68,gas,hz);
-    assert.equal(car.light.phase,'green');
-    run(car,5,{brake:true},hz);
+    brakeNearLine(car,hz);
     assert.equal(car.speed,0);
     assert.equal(car.traffic[1].speed,0);
     assert.ok(car.traffic[1].z-car.z>3.6);
@@ -177,6 +194,53 @@ test('red plus straight arrow authorizes only the straight route at the stop lin
   }
 });
 
+test('the straight-arrow lesson starts in the through lane and finishes past the wide crossing',()=>{
+  const car = createDrive(() => .5, 'straight');
+  const right = createDrive(() => .5, 'right');
+  assert.equal(car.x,-3);
+  assert.equal(car.heading,0);
+  assert.equal(car.light.line,right.light.line);
+  assert.equal(car.light.line,8);
+  assert.ok(Math.abs(lineDistance(car)-22)<1e-9);
+  for (let i=0; i<600 && car.stage===0 && !car.crashed; i++) {
+    const brakingDistance = car.speed ** 2 / (2 * 4.752);
+    const brake = lineDistance(car) <= 1 + brakingDistance;
+    stepDrive(car, {brake, accelerate:!brake && car.speed<5}, 1/60);
+  }
+  assert.equal(car.stage,1);
+  for (let i=0; i<600 && car.light.arrow!=='straight'; i++) stepDrive(car, {}, 1/60);
+  assert.equal(car.light.arrow,'straight');
+  run(car,8,{accelerate:true});
+  assert.equal(car.stage,3);
+  assert.deepEqual(lessonPoints(car),[1,1,1,1]);
+  const [halfLength] = constants;
+  assert.ok(car.z+halfLength<=-6.7);
+});
+
+test('the adjacent turn lane is drivable but does not earn the straight lane point',()=>{
+  const car=arrowStop('straight');
+  car.x=0;
+  assert.equal(car.light.arrow,'straight');
+  run(car,8,{accelerate:true});
+  assert.equal(car.stage,3);
+  assert.equal(car.crashed,false);
+  assert.equal(car.collisions,0);
+  assert.deepEqual(lessonPoints(car),[1,1,0,1]);
+});
+
+test('taking either side street under a straight arrow loses the signal and route points',()=>{
+  for(const side of [-1,1]){
+    const car=arrowStop('straight');
+    run(car,2,{accelerate:true});
+    assert.equal(car.stage,2);
+    Object.assign(car,{x:side*4.6,z:0,heading:-side*Math.PI/2,speed:2});
+    stepDrive(car,{accelerate:true},1/60);
+    assert.equal(car.crashed,false);
+    assert.equal(car.stage,3);
+    assert.deepEqual(lessonPoints(car),[1,0,0,1]);
+  }
+});
+
 test('waiting for the right arrow permits a right turn but not a straight crossing',()=>{
   for(const route of ['straight','right']){
     const car=arrowStop(route);
@@ -207,11 +271,19 @@ test('taking the wrong exit ends the exercise without the route point',()=>{
 test('a right turn across the oncoming lane can physically finish on the left of the side street',()=>{
   const car=arrowStop('right');
   run(car,12);
-  run(car,152/60,{accelerate:true});
-  run(car,1/60,{accelerate:true,right:true,toggleSteeringSpeed:true});
-  run(car,121/60,{accelerate:true,right:true});
-  run(car,1/60,{accelerate:true,left:true,toggleSteeringSpeed:true});
-  run(car,199/60,{accelerate:true,left:true});
+  const turningSpeed = 2.5;
+  for (let i=0; i<600 && car.z>car.light.branch+3.5; i++) {
+    stepDrive(car, {accelerate:car.speed<turningSpeed}, 1/60);
+  }
+  let straightening = false;
+  for (let i=0; i<900 && car.stage!==3 && !car.crashed; i++) {
+    if (car.heading<=-1) straightening = true;
+    stepDrive(car, {
+      accelerate:car.speed<turningSpeed,
+      right:!straightening,
+      left:straightening && car.steering<-6,
+    }, 1/60);
+  }
   assert.equal(car.stage,3);
   assert.ok(car.x>=8 && car.z<car.light.branch);
   assert.deepEqual(lessonPoints(car).slice(4),[1,1,1,1]);
@@ -219,7 +291,7 @@ test('a right turn across the oncoming lane can physically finish on the left of
 
 test('the red main light and only the selected lower arrow illuminate together',async()=>{
   const {signalCrossing} = await import('../resources/js/scene.js');
-  const {group,update}=signalCrossing();
+  const {group,update}=signalCrossing(null,true);
   const car=arrowStop('straight');
   for (const arrow of ['straight','right',null]){
     update({...car.light,arrow});
@@ -286,7 +358,7 @@ test('the follower leaves enough room for a normal brake after the crossing',()=
 
 test('the lead vehicle cannot loop back through a red light when the learner waits',()=>{
   const car=start();
-  run(car,11.68,{accelerate:true});
+  brakeNearLine(car,60);
   run(car,45,{brake:true});
   assert.ok(car.traffic[0].z<car.light.line);
   assert.equal(car.crashed,false);
@@ -294,7 +366,7 @@ test('the lead vehicle cannot loop back through a red light when the learner wai
 
 test('stopping before the line cancels the yellow exception even if the driver restarts immediately',()=>{
   const car=atLine();
-  car.light.elapsed=11.92;
+  car.light.elapsed=suddenAmber-1/60;
   car.light.phase='green';
   car.speed=2.4;
   car.z=car.light.line+1.8+1.15;
@@ -316,7 +388,7 @@ test('the lead car crosses first, then the student clears the zebra at 40 on yel
     run(car,2.2,{accelerate:true},hz);
     assert.equal(car.light.phase,'yellow');
     assert.ok(car.z+1.8<car.light.line-4.325);
-    assert.ok(Math.abs(car.speed*3.6-40)<1e-6);
+    assert.ok(Math.abs(car.speed*3.6-40)<.6);
     assert.equal(car.crashed,false);
     run(car,2,{accelerate:true},hz);
     assert.deepEqual(lessonPoints(car),[1,1,1,1]);
@@ -340,7 +412,7 @@ test('at 40, braking at yellow or just after it crosses the line before the foll
     reachYellow(car,hz);
     const rear=car.traffic[1];
     const gap=rear.z-car.z-3.6;
-    assert.ok(gap>0 && gap<8.5);
+    assert.ok(gap>0 && gap<car.speed*.8);
     run(car,delay,{accelerate:true},hz);
     assert.ok(lineDistance(car)>0);
     let crossed=false;
@@ -362,7 +434,7 @@ test('signal draws once per attempt, splitting early and sudden amber equally',(
   for (const draw of [0,.49999,.5,.99999]) {
     let draws=0;
     const car=createDrive(()=>{draws++; return draw;},'signal');
-    run(car,10,{accelerate:true});
+    run(car,8.5,{accelerate:true});
     assert.equal(car.light.phase,draw<.5?'yellow':'green');
     assert.equal(draws,1);
   }
@@ -370,10 +442,12 @@ test('signal draws once per attempt, splitting early and sudden amber equally',(
 
 function earlyYellow(hz) {
   const car=createDrive(()=>.25,'signal');
-  run(car,Math.ceil(9.6*hz)/hz,{accelerate:true},hz);
+  while (car.light.phase==='green' && car.light.elapsed<10 && !car.crashed) {
+    paceAtLimit(car, hz);
+  }
   assert.equal(car.light.phase,'yellow');
   assert.ok(lineDistance(car)>36 && lineDistance(car)<38);
-  assert.ok(Math.abs(car.speed*3.6-40)<1e-6);
+  assert.ok(Math.abs(car.speed*3.6-40)<.6);
   assert.equal(car.light.committed,false);
   assert.equal(car.light.followerExpectsPass,false);
   return car;
@@ -409,7 +483,9 @@ test('early amber braking stops both cars safely, then requires a second stop wi
     assert.ok(rear.z>car.z+3.6);
     assert.ok(lineDistance(car)>20);
     assert.equal(lessonPoints(car)[0],null);
-    run(car,5.9,{accelerate:true},hz);
+    for(let i=0;i<8*hz && lineDistance(car)>1+car.speed*car.speed/(2*4.752);i++){
+      paceAtLimit(car, hz);
+    }
     run(car,3,{brake:true},hz);
     assert.ok(lineDistance(car)>=0 && lineDistance(car)<=2,lineDistance(car));
     assert.equal(car.speed,0);

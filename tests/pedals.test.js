@@ -29,11 +29,14 @@ test('one parking brake press holds through release and throttle until a second 
 });
 
 test('a delayed follower avoids a smooth stop but cannot avoid sudden locking at the same gap',()=>{
+  const speed = 20 / 3.6;
+  const bumperGap = 5.5;
   for(const hz of [30,60,144]) for(const abrupt of [false,true]) {
     const car=createDrive(()=>.5,'signal');
-    car.speed=3.65;
-    const rear={x:car.x,z:car.z+7.6,heading:0,speed:3.65,route:5,
-      driver:{cruise:7.35,yields:false,emergencyGap:1,deceleration:4}};
+    car.speed = speed;
+    const rear = car.traffic[1];
+    rear.z = car.z + 3.6 + bumperGap;
+    rear.speed = speed;
     car.traffic=[rear];
     for(let i=0;i<3*hz;i++){
       stepDrive(car,abrupt ? {toggleHandbrake:i===0} : {brake:true},1/hz);

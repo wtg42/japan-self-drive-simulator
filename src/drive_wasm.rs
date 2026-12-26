@@ -1,11 +1,14 @@
 //! Browser simulation. Built separately from the Laravel host by resources/build-wasm.mjs.
 //! The JS caller owns lesson state. Each step operates on one complete scratch frame.
 mod lesson;
+mod powertrain;
+use powertrain::{TOP_SPEED, powered_speed};
 use std::cell::RefCell;
 
 const UTURN: u32 = 11;
 const ETC: u32 = 10;
 const RURAL: u32 = 9;
+const ARROW_JUNCTION_HALF_WIDTH: f64 = 4.5;
 const W: f64 = 0.78;
 const L: f64 = 1.8;
 const LOCK: f64 = 540.;
@@ -14,6 +17,7 @@ const KEYBOARD_HIGH_RATE: f64 = 360.;
 const MAX_CENTERING_RATE: f64 = 180.;
 const SERVICE_BRAKE: f64 = 4.752;
 const MOUSE_RATE: f64 = 364.5;
+const WHEELBASE: f64 = 2.16;
 
 const _: () = assert!(size_of::<Vehicle>() == 15 * size_of::<f64>());
 const _: () = assert!(size_of::<Player>() == 11 * size_of::<f64>());
@@ -147,7 +151,7 @@ impl Road {
         }
         if junction > 0 {
             let extra = if junction >= 4 { 3. } else { 0. };
-            return (x.abs() < 4.5 + extra - W && z.abs() < 100. - L)
+            return (x.abs() < ARROW_JUNCTION_HALF_WIDTH + extra - W && z.abs() < 100. - L)
                 || (z.abs() < 3. + extra - W && x.abs() < 65. - L);
         }
         let offset = (z - self.exit).abs();
@@ -388,11 +392,11 @@ impl Vehicle {
             self.wait = 0.;
             (lead + (gap - desired_gap) * 0.55).clamp(0., self.cruise)
         };
-        self.speed = approach(
-            old,
-            target,
-            dt * if target < old { self.deceleration } else { 1.4 },
-        );
+        self.speed = if target < old {
+            approach(old, target, self.deceleration * dt)
+        } else {
+            powered_speed(old, target, dt)
+        };
         self.braking = (self.speed < old || self.speed == 0.) as u8 as f64;
         self.action = Action::Follow as u8 as f64;
         (old + self.speed) * 0.5 * dt
@@ -649,8 +653,10 @@ impl Frame {
             let distance = if car.route == 4. {
                 // The leader can accelerate toward a higher target during early amber.
                 let old = car.speed;
-                if player.speed > 0. || old > 0. {
+                if old > car.cruise {
                     car.speed = approach(old, car.cruise, 1.2 * dt);
+                } else if player.speed > 0. || old > 0. {
+                    car.speed = powered_speed(old, car.cruise, dt);
                 }
                 car.action = Action::Cruise as u8 as f64;
                 (old + car.speed) * 0.5 * dt
@@ -732,16 +738,8 @@ impl Player {
         mouse: f64,
         branch: f64,
         junction: u32,
-        signal_lesson: bool,
         dt: f64,
     ) {
-        let limit = if signal_lesson || junction == RURAL || junction == ETC {
-            40. / 3.6
-        } else if stage < 2 && junction == 0 {
-            3.65
-        } else {
-            7.35
-        };
         if pedals != 1 {
             self.throttle = 0.;
         }
@@ -754,9 +752,13 @@ impl Player {
                 approach(self.speed, -2., 2. * dt)
             }
             1 => {
-                let pressure = ((self.throttle + dt / 2.) / 0.75).min(1.);
-                self.throttle = (self.throttle + dt).min(0.75);
-                approach(self.speed, limit, (0.45 + 0.75 * pressure) * dt)
+                // Ease in the digital pedal. Model a small gasoline car with
+                // stronger low-speed pull that tapers as road speed rises.
+                const PEDAL_RAMP_SECONDS: f64 = 0.35;
+                let pressure = ((self.throttle + dt / 2.) / PEDAL_RAMP_SECONDS).min(1.);
+                self.throttle = (self.throttle + dt).min(PEDAL_RAMP_SECONDS);
+                let pedal = 0.4 + 0.6 * pressure;
+                powered_speed(self.speed, TOP_SPEED, pedal * dt)
             }
             _ => approach(self.speed, 0., 1.3 * dt),
         };
@@ -775,7 +777,15 @@ impl Player {
             self.steering
         };
         let tyre = ((self.steering + wheel) / 2. / 15.).to_radians();
-        let heading = self.pose.heading + self.speed * dt * tyre.tan() / 2.16;
+        let curvature = tyre.tan() / WHEELBASE;
+        let curvature = if self.speed != 0. {
+            // Bound yaw by tyre grip as speed rises.
+            let limit = 8. / self.speed.powi(2);
+            curvature.clamp(-limit, limit)
+        } else {
+            curvature
+        };
+        let heading = self.pose.heading + self.speed * dt * curvature;
         self.forward_x = -heading.sin();
         self.forward_z = -heading.cos();
         // Integrate the short recoil separately from powered driving and lesson progress.
@@ -839,7 +849,6 @@ extern "C" fn step(
     branch: f64,
     phase: u32,
     expects_pass: bool,
-    signal_lesson: bool,
     uturn_flow: u32,
 ) -> *const Player {
     FRAME.with_borrow_mut(|f| {
@@ -856,7 +865,7 @@ extern "C" fn step(
         if phase == UTURN {
             f.uturn_traffic(uturn_flow, dt);
         } else if phase > 0 {
-            if phase != 4 && phase != ETC {
+            if !matches!(phase, 4 | ETC) {
                 let signal = match phase {
                     RURAL => RURAL,
                     5 => 1,
@@ -881,7 +890,6 @@ extern "C" fn step(
                 mouse,
                 branch,
                 phase,
-                signal_lesson,
                 dt,
             );
         }

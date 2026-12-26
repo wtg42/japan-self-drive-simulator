@@ -2,16 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as drive from '../resources/js/driving.js';
 
-test('the active WebAssembly engine reproduces the 180°/s turn and braking trajectory', () => {
+test('the active WebAssembly engine steers at 180°/s and slows when braking', () => {
   const car = drive.createDrive(() => .8);
+  car.speed = 3.65;
+  const before = {x: car.x, z: car.z, heading: car.heading};
   drive.stepDrive(car, {toggleSteeringSpeed:true}, 0);
-  for (const [frames,input] of [[140,{accelerate:true}],[42,{accelerate:true,left:true}],[18,{brake:true}]]) {
-    for (let i = 0; i < frames; i++) drive.stepDrive(car, input, 1/60);
-  }
-  for (const [key, expected] of Object.entries({
-    x:-8.457357942255918, z:7.868935156652634, speed:1.93315, heading:-1.4517538482230914, steering:86.22052838426097,
-  })) assert.ok(Math.abs(car[key] - expected) < 1e-9, key);
-  assert.ok(Math.abs(car.traffic[0].z - 12.33333333333359) < 1e-9);
+  for (let i = 0; i < 30; i++) drive.stepDrive(car, {accelerate:true,left:true}, 1/60);
+  assert.equal(car.steering, 90);
+  assert.ok(car.x > before.x && car.z < before.z && car.heading > before.heading);
+  const speed = car.speed;
+  for (let i = 0; i < 18; i++) drive.stepDrive(car, {brake:true}, 1/60);
+  assert.ok(Math.abs(car.speed - (speed - 4.752 * .3)) < 1e-9);
+  assert.ok(car.steering > 0 && car.steering < 90);
+  assert.equal(car.collisions, 0);
   assert.ok(drive.simulation instanceof WebAssembly.Instance);
 });
 
