@@ -22,7 +22,7 @@ Japan Drive 是日本自駕旅遊的手動駕駛練習。開始前先核對玩�
 
 ## 選擇驗證範圍
 
-先以 Rust 1.99 的 `wasm32-unknown-unknown` target 執行 `RUSTUP_TOOLCHAIN=1.99.0 npm test`。`pretest` 會先編譯 WASM。改共用物理、控制、時間或評分流程時，驗證八關的相關路線。局部改動可以先集中在受影響的場景。依實際變更選擇案例。
+先確認目前使用 `rust-toolchain.toml` 指定的 Rust 版本，並安裝 `wasm32-unknown-unknown` target，再執行 `npm test`。`pretest` 會先編譯 WASM。改共用物理、控制、時間或評分流程時，驗證八關的相關路線。局部改動可以先集中在受影響的場景。依實際變更選擇案例。
 
 | 關卡 | 可重複驗證的行為 | 測試檔（相對於 repo 根目錄） |
 | --- | --- | --- |
@@ -36,5 +36,5 @@ Japan Drive 是日本自駕旅遊的手動駕駛練習。開始前先核對玩�
 | U 型迴轉 | 右方左轉車禮讓、較早起轉、車尾淨空結算 | `tests/uturn.test.js`、`tests/uturn-completion.test.js` |
 
 - 修改時間或輸入時，參考 `tests/frame-timing.test.js`。定速下比較實際一秒的位移與儀表，並檢查低 FPS、暫停恢復、單次切換與碰撞終止。路線測試優先用車速、距離、車頭角度和相位決定何時操作。
-- 對玩家可見的控制、評分或結算變更，使用 `npm run build`（同樣以 Rust 1.99 執行），在 `laravel dev` 或現有本機服務上用 Playwright 驗證。更改 HTML 時重建並重啟 Laravel host，因為 `src/lib.rs` 在編譯時嵌入 HTML。確認實際回應的 HTML、`game.js` 和帶雜湊的 WASM 是同一版。
+- 對玩家可見的控制、評分或結算變更，使用 `npm run build`（使用同一個 toolchain），在 `laravel dev` 或現有本機服務上用 Playwright 驗證。更改 HTML 時重建並重啟 Laravel host，因為 `src/lib.rs` 在編譯時嵌入 HTML。確認實際回應的 HTML、`game.js` 和帶雜湊的 WASM 是同一版。
 - 瀏覽器端以正式關卡頁面、正常起點和玩家輸入驗證。重現漏判時查看測項變化、最終分數、結算畫面與重玩。可以控制測試時鐘或隨機種子以重現路線。能開頁與起步的檢查和完整通關要分別回報。[Playwright 可見行為測試](https://playwright.dev/docs/best-practices) · [Playwright Clock](https://playwright.dev/docs/clock)

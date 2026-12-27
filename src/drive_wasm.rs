@@ -156,7 +156,9 @@ impl Road {
         }
         let offset = (z - self.exit).abs();
         // The optional eastbound arm ends at the existing garden wall.
-        (branch.is_finite() && x >= 0. && x < 11.85 - L && (z - branch).abs() < self.lane - W)
+        (branch.is_finite()
+            && (0. ..11.85 - L).contains(&x)
+            && (z - branch).abs() < self.lane - W)
             || (x > self.left + W && x <= self.right && offset < self.depth / 2. - W)
             || (x > self.right - 0.3 && x <= -self.lane / 2. && offset <= self.width / 2. - 0.35)
             || (x.abs() < self.lane - W && z > self.end + L && z < self.start - L)
@@ -719,6 +721,17 @@ impl Frame {
     }
 }
 
+struct DriveStep {
+    stage: u32,
+    pedals: u32,
+    turn: f64,
+    low_steering_speed: bool,
+    mouse: f64,
+    branch: f64,
+    junction: u32,
+    dt: f64,
+}
+
 impl Player {
     fn impact(&mut self, index: usize) {
         self.speed = 0.;
@@ -727,19 +740,17 @@ impl Player {
         self.rebound = 0.;
     }
 
-    fn drive(
-        &mut self,
-        road: &Road,
-        cars: &[Vehicle],
-        stage: u32,
-        pedals: u32,
-        turn: f64,
-        low_steering_speed: bool,
-        mouse: f64,
-        branch: f64,
-        junction: u32,
-        dt: f64,
-    ) {
+    fn drive(&mut self, road: &Road, cars: &[Vehicle], step: DriveStep) {
+        let DriveStep {
+            stage,
+            pedals,
+            turn,
+            low_steering_speed,
+            mouse,
+            branch,
+            junction,
+            dt,
+        } = step;
         if pedals != 1 {
             self.throttle = 0.;
         }
@@ -883,14 +894,16 @@ extern "C" fn step(
             f.player.drive(
                 &f.road,
                 &f.cars,
-                stage,
-                pedals,
-                turn,
-                low_steering_speed,
-                mouse,
-                branch,
-                phase,
-                dt,
+                DriveStep {
+                    stage,
+                    pedals,
+                    turn,
+                    low_steering_speed,
+                    mouse,
+                    branch,
+                    junction: phase,
+                    dt,
+                },
             );
         }
         &raw const f.player

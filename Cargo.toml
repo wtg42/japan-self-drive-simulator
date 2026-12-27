@@ -9,7 +9,7 @@ publish = false
 name = "app"
 
 [dependencies]
-laravel-rust = "0.4"
+laravel-rust = "0.5"
 
 [workspace]
 members = ["wasm"]

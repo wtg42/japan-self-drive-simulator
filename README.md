@@ -23,13 +23,12 @@ Three.js 透過 WebGL 2 繪製街景與車艙。畫面以 30 FPS 為目標，操
 
 ## 在本機啟動
 
-需要 Node.js 20.19+ 或 22.12+、Rust 1.99、Laravel for Rust CLI，以及支援 WebGL 2 的瀏覽器。
+需要 Node.js 20.19+ 或 22.12+、rustup、Laravel for Rust CLI，以及支援 WebGL 2 的瀏覽器。專案的 Rust toolchain 由 `rust-toolchain.toml` 指定為 1.101.0。
 
 在專案根目錄執行以下指令。已有 `.env` 時可以保留現有設定。只有在 `APP_KEY` 為空時才需要產生新的 key。
 
 ```sh
-rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
-export RUSTUP_TOOLCHAIN=1.99.0
+rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown
 npm ci
 cp -n .env.example .env
 cargo run -- key:generate
