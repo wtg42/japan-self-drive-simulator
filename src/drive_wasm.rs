@@ -279,6 +279,19 @@ extern "C" fn prepare(count: usize) -> *mut Vehicle {
     })
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn keyboard_steering_rate(speed: f64, low_steering_speed: bool) -> f64 {
+    let base = if low_steering_speed { KEYBOARD_LOW_RATE } else { KEYBOARD_HIGH_RATE };
+    let kmh = speed.abs() * 3.6;
+    if kmh <= 40. {
+        base
+    } else if kmh <= 80. {
+        base * 0.5
+    } else {
+        base * 0.25
+    }
+}
+
 // Shared by the physics step and the steering meter. Speed is in m/s.
 #[unsafe(no_mangle)]
 extern "C" fn centering_rate(speed: f64, angle: f64) -> f64 {
@@ -776,7 +789,7 @@ impl Player {
         let wheel = if mouse.is_finite() {
             mouse.clamp(-1., 1.) * LOCK
         } else if turn != 0. {
-            let rate = if low_steering_speed { KEYBOARD_LOW_RATE } else { KEYBOARD_HIGH_RATE };
+            let rate = keyboard_steering_rate(self.speed, low_steering_speed);
             approach(self.steering, turn * LOCK, rate * dt)
         } else if self.speed != 0. {
             approach(

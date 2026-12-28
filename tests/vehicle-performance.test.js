@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createDrive, lessonPoints, lineDistance, road, simulation, stepDrive} from '../resources/js/driving.js';
+import {createDrive, lessonPoints, lineDistance, road, simulation, steeringMeter, stepDrive} from '../resources/js/driving.js';
 import {simulate} from '../resources/js/drive-engine.js';
 
 const hz = 60;
@@ -67,6 +67,21 @@ test('the lesson car limits lateral acceleration at 120 km/h', () => {
   assert.ok(car.heading < 0, 'right input steers right');
   assert.ok(lateralAcceleration <= 8 + 1e-9);
   assert.equal(car.curbImpact, null);
+});
+
+test('A and D slow with road speed in both keyboard steering modes', () => {
+  for (const [lowSteeringSpeed, base] of [[false, 360], [true, 180]]) {
+    for (const [kmh, factor] of [[0, 1], [39, 1], [41, .5], [79, .5], [81, .25], [120, .25]]) {
+      for (const [key, sign, label] of [['left', 1, '左'], ['right', -1, '右']]) {
+        const car = createDrive(() => .5, 'signal');
+        Object.assign(car, {traffic: [], speed: fromKmh(kmh), lowSteeringSpeed});
+        simulate(car, [], {[key]: true}, dt);
+        const expected = base * factor;
+        assert.equal(car.steering, sign * expected * dt, `${key} at ${kmh} km/h, base ${base}`);
+        assert.equal(steeringMeter(car, null, sign).label, `${label} ${expected}°/s`);
+      }
+    }
+  }
 });
 
 test('the U-turn approach can exceed the old car cap without changing the speed check', () => {

@@ -540,7 +540,7 @@ test('keyboard and mouse share dynamic centering and hold at rest', () => {
   }
 });
 
-test('each steering speed stays fixed in either direction and through reversals', () => {
+test('at rest each keyboard steering rate stays fixed in either direction and through reversals', () => {
   for (const hz of [30,60,144]) {
     for (const sign of [1,-1]) {
       const first = sign > 0 ? {left:true} : {right:true};

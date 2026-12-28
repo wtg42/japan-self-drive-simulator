@@ -3,7 +3,7 @@ export {lineDistance, mergePending, lessonPoints, lessonScore} from './lesson-en
 import { constants, simulation, road, simulate, trafficDriver, mouseDragTurn } from './drive-engine.js';
 export { bindCockpitMouse, simulation, mouseDragTurn, startMouseDrag, moveMouseDrag, meterWidth, road } from './drive-engine.js';
 
-const [carHalfLength, , steeringLock, lowSteeringRate, , highSteeringRate] = constants;
+const [carHalfLength, , steeringLock] = constants;
 const laneCenter = road.laneWidth / 2;
 
 export const parkedVehicles = [
@@ -155,7 +155,7 @@ export function steeringMeter(car, drag, keyboardDirection) {
   const angle = car.steering / steeringLock;
   const input = drag ? Math.max(-1, Math.min(1, drag.turn)) : keyboardDirection;
   const direction = input > 0 ? '左' : '右';
-  const keyboardRate = car.lowSteeringSpeed ? lowSteeringRate : highSteeringRate;
+  const keyboardRate = simulation.exports.keyboard_steering_rate(car.speed, car.lowSteeringSpeed);
   let label;
   if (drag) {
     const reached = Math.abs(angle - input) < 1e-9;
