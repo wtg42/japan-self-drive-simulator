@@ -355,7 +355,7 @@ function displayLesson() {
   find('title').nextElementSibling.textContent = lesson.intro;
   find('lesson-title').textContent = lesson.title;
   find('safety').querySelector('strong').textContent = isSignal ? '全程無碰撞（含路緣）' : '全程無碰撞';
-  document.querySelector('.scene-chip').lastChild.textContent = lesson===uturn ? '號誌路口・U 型迴轉' : lesson===etc ? '高速入口・ETC 卡已插入' : lesson===rural ? '田間道路・靠左直行' : lesson===arrowStraight ? '十字路口・直行' : usesJunctionScene(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
+  document.querySelector('.scene-chip').lastChild.textContent = lesson===uturn ? '夜間路口・U 型迴轉' : lesson===etc ? '高速入口・ETC 卡已插入' : lesson===rural ? '田間道路・靠左直行' : lesson===arrowStraight ? '十字路口・直行' : usesJunctionScene(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
   document.querySelector('.tip strong').textContent = lesson.tip;
   document.querySelector('.tip p').textContent = lesson.advice;
   find('objectives').replaceChildren(...lesson.items.map(()=>template.cloneNode(true)));

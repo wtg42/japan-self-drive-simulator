@@ -1,3 +1,4 @@
+import { addLowBeams, illuminateHeadlamps, lightUturnStreet, trafficHeadlightProjection } from './uturn-night.js';
 import { placeScenery } from './scenery.js';
 import { captureStreet, fasciaVents, instrumentPanel, loadDaylight, loadSurfaces, rearView, springScene } from './spring.js';
 import * as THREE from 'three';
@@ -493,12 +494,13 @@ export async function createScene(container, wide=false, multilane=false, rural=
     }),
     loader.loadAsync('/assets/kei-car.glb?v=exterior-1'),
     loadSurfaces(),
-    renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
+    !uturn && renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
     multilane ? loader.loadAsync('/assets/pedestrian.glb') : null,
   ]);
   const car = vehicle.scene;
   scene.add(street.scene, car);
-  springScene(scene, renderer, street.scene, car, materials, sky, standalone);
+  springScene(scene, renderer, street.scene, car, materials, sky, standalone, uturn);
+  if (uturn) lightUturnStreet(scene, street.scene, road.uturn);
   if (rural) ruralSignage(scene);
   else if (!wide && !standalone) addSignage(scene);
   if (!standalone) addHorizon(scene);
@@ -521,7 +523,12 @@ export async function createScene(container, wide=false, multilane=false, rural=
   if (wide) colors.push('#d7a04b');
   if (multilane) colors.push('#e3ded2','#717d8b','#913f34','#f1eee6','#2f5057');
   if (uturn) colors.push('#d7a04b','#e3ded2','#2f5057');
+  if (uturn) illuminateHeadlamps(car);
   const template = etc ? null : trafficModel(car);
+  if (uturn) {
+    template.add(trafficHeadlightProjection());
+    addLowBeams(car);
+  }
   const traffic = colors.map((color) => otherCar(template, color));
   const brakeLights = traffic.map(model => {
     const lamps = [];
@@ -605,7 +612,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
     for (const [index, vehicle] of vehicles.entries()) {
       traffic[index].position.set(vehicle.x, 0.018, vehicle.z);
       traffic[index].rotation.y = vehicle.heading;
-      for (const lamp of brakeLights[index]) lamp.emissiveIntensity = vehicle.braking ? 2.2 : 0;
+      for (const lamp of brakeLights[index]) lamp.emissiveIntensity = vehicle.braking ? 2.2 : uturn ? .65 : 0;
     }
     updateMirror(state);
     renderer.render(scene, camera);

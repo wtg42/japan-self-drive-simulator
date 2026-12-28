@@ -201,30 +201,32 @@ function project(mesh, scale) {
   geometry.setAttribute('uv',uv);
 }
 
-export function springScene(scene, renderer, street, car, materials, sky, rural=false) {
+export function springScene(scene, renderer, street, car, materials, sky, rural=false, night=false) {
   if (sky) {
     scene.environment = sky;
     scene.environmentIntensity = .38;
   }
-  scene.fog = new THREE.FogExp2('#ccdef0',.0055);
-  scene.add(new THREE.HemisphereLight('#dfedff','#f2d9c8',sky ? 1.12 : 1.94));
-  const sun = new THREE.DirectionalLight('#ffe6c4',3.82);
-  sun.position.set(-8,19,-12);
-  sun.target.position.set(-3,0,7);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048,2048);
-  Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20,near:.5,far:65});
-  sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.normalBias = .014;
-  sun.shadow.bias = -.00014;
-  sun.shadow.radius = 2.6;
-  scene.add(sun,sun.target);
-  scene.add(sunnySky(sun.position.clone().sub(sun.target.position).normalize()));
-  // Only stationary scenery casts into the cached map.
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
+  if (!night) {
+    scene.fog = new THREE.FogExp2('#ccdef0',.0055);
+    scene.add(new THREE.HemisphereLight('#dfedff','#f2d9c8',sky ? 1.12 : 1.94));
+    const sun = new THREE.DirectionalLight('#ffe6c4',3.82);
+    sun.position.set(-8,19,-12);
+    sun.target.position.set(-3,0,7);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048,2048);
+    Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20,near:.5,far:65});
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.normalBias = .014;
+    sun.shadow.bias = -.00014;
+    sun.shadow.radius = 2.6;
+    scene.add(sun,sun.target);
+    scene.add(sunnySky(sun.position.clone().sub(sun.target.position).normalize()));
+    // Only stationary scenery casts into the cached map.
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+  }
 
   if (!rural) {
     addCanopyShade(scene);
@@ -255,6 +257,7 @@ export function springScene(scene, renderer, street, car, materials, sky, rural=
       }
       mesh.geometry.setAttribute('color',colors);
       mesh.material = new THREE.MeshBasicMaterial({
+        color:night ? '#535d75' : '#ffffff',
         vertexColors:true, map:sprays(kind === 'Sakura'), alphaTest:.24, side:THREE.DoubleSide, toneMapped:false,
       });
       mesh.castShadow = true;
