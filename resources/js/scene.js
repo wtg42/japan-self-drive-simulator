@@ -506,7 +506,7 @@ export async function createScene(container, lesson, nightProfile = null) {
       await placeScenery(map.scene,loader);
       return map;
     }),
-    loader.loadAsync('/assets/kei-car.glb?v=exterior-1'),
+    loader.loadAsync('/assets/kei-car.glb?v=cabin-seats-1'),
     loadSurfaces(),
     !nightProfile && renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
     multilane ? loader.loadAsync('/assets/pedestrian.glb') : null,

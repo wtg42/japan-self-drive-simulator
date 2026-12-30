@@ -1,7 +1,7 @@
 """Build editable Blender scenes and export the game's GLB files."""
 from argparse import ArgumentParser
 from json import loads
-from math import exp, cos, pi, sin, sqrt, tau
+from math import copysign, exp, cos, pi, sin, sqrt, tau
 from pathlib import Path
 from random import Random
 from sys import argv
@@ -663,7 +663,7 @@ def bake_cabin():
     scene.render.bake.target = "VERTEX_COLORS"
     bpy.ops.object.select_all(action="DESELECT")
     interior = {"Molded graphite", "Headliner fabric", "Satin dashboard insert",
-                "Satin nickel trim", "Warm ivory roof paint", "Woven seat cloth"}
+                "Satin nickel trim", "Warm ivory roof paint", "Woven seat cloth", "Cabin carpet"}
     glass = []
     for obj in scene.objects:
         if obj.type != "MESH":
@@ -1553,6 +1553,46 @@ def cabin_details(z):
                              (side*.626,1.016,-.450)],.0075,"#bbbcb9",nickel)
 
 
+def upholstered_seat(x, z, *, rear=False):
+    cloth = "Woven seat cloth"
+    shade = "#454946"
+    def contour(width, depth):
+        for i in range(24):
+            a = tau*i/24
+            u, v = cos(a), sin(a)
+            yield width*copysign(abs(u)**.55,u), depth*copysign(abs(v)**.62,v)
+
+    if rear:
+        cushion = [(-.232,.18,.649,.032),(-.196,.49,.666,.061),
+                   (-.10,.613,.675,.066),(.078,.618,.660,.061),(.172,.55,.645,.035)]
+        back = [(.648,.54,.146,.045),(.738,.601,.166,.075),(.972,.602,.223,.073),
+                (1.153,.573,.269,.059),(1.22,.48,.281,.037)]
+    else:
+        cushion = [(-.249,.155,.682,.027),(-.21,.220,.687,.053),
+                   (-.115,.244,.687,.056),(.064,.246,.666,.055),(.222,.209,.634,.035)]
+        back = [(.632,.182,.176,.041),(.737,.220,.202,.073),(.916,.235,.250,.078),
+                (1.095,.236,.294,.059),(1.211,.209,.313,.047),(1.249,.150,.326,.034)]
+
+    # The front lip supports the thighs, while the hip point sits lower.
+    loft("Rear bench cushion" if rear else "Front seat cushion",
+         [[(x+u,h+v+.016*(u/width)**4*(v>0),z+depth)
+           for u,v in contour(width,pad)] for depth,width,h,pad in cushion],shade,cloth)
+    # Widen the shoulder region and wrap the side bolsters forward.
+    loft("Rear bench backrest" if rear else "Front seat backrest",
+         [[(x+u,h,z+depth+v-.023*(u/width)**4*(v<0))
+           for u,v in contour(width,pad)] for h,width,depth,pad in back],shade,cloth)
+
+    top, _, depth, _ = back[-1]
+    for head_x in ((x-.348,x+.348) if rear else (x,)):
+        for offset in (-.056,.056):
+            trim("Head restraint post",[(head_x+offset,top-.025,z+depth),
+                                        (head_x+offset,top+.083,z+depth+.016)],
+                 .007,"#a7aba8","Satin nickel trim")
+        block("Rear head restraint" if rear else "Front head restraint",
+              (head_x,top+.124,z+depth+.005),(.244,.173,.127),
+              shade,cloth,.044)
+
+
 def car():
     paint_color = "#c8bda1"
     roof_color = "#e7dfc8"
@@ -1586,16 +1626,22 @@ def car():
     def dark_part(name, position, size, bevel=0.012):
         return block(name, position, size, dark, "Molded graphite", bevel)
 
+    footwell = {-1.24:.640, -.98:.476, -.46:.465, 0:.465, .53:.479, 1.10:.501, 1.50:.652}
+
     def body_ring(z, width, belt, base):
         # Recess the floor between the sills instead of carrying the hood across the cabin.
-        cabin = -1.24 <= z <= 1.50
+        cabin = z in footwell
         inner = .695 if cabin else belt+.018
-        center = .695 if cabin else belt+.027
+        center = footwell[z] if cabin else belt+.027
+        foot_edge = center if cabin else inner + (center-inner)*(1-.78/.87)
+        underside = center-.042 if cabin else base
         return [
-            (-width * 0.90, base, z), (width * 0.90, base, z),
+            (-width * 0.90, base, z), (-width*.85,base,z), (-width*.80,underside,z),
+            (width*.80,underside,z), (width*.85,base,z), (width * 0.90, base, z),
             (width * 0.99, base + 0.035, z), (width, belt - 0.10, z),
             (width * 0.98, belt - 0.03, z), (width * 0.92, belt, z),
-            (width*.89,belt+.004,z), (width*.87,inner,z), (0,center,z),
+            (width*.89,belt+.004,z), (width*.87,inner,z),
+            (width*.78,foot_edge,z), (0,center,z), (-width*.78,foot_edge,z),
             (-width*.87,inner,z), (-width*.89,belt+.004,z), (-width*.92,belt,z),
             (-width * 0.98, belt - 0.03, z), (-width, belt - 0.10, z),
             (-width * 0.99, base + 0.035, z),
@@ -1605,12 +1651,19 @@ def car():
         (-1.752,.66,.975,.46), (-1.732,.702,1.006,.46),
         (-1.665,.750,1.042,.62), (-1.51,.767,1.048,.68),
         (-1.39,.774,1.066,.69), (-1.321,.777,1.073,.69), (-1.24,.78,1.103,.69),
-        (-.46,.788,1.121,.69), (0,.792,1.13,.69),
+        (-.98,.783,1.111,.69), (-.46,.788,1.121,.69), (0,.792,1.13,.69),
         (.53,.793,1.143,.69), (1.10,.793,1.157,.69),
         (1.50,.781,1.157,.69), (1.68,.756,1.153,.54),
         (1.743,.69,1.114,.49),
     ]
     loft("Stamped body and hood", [body_ring(*section) for section in sections], paint_color, "Champagne pearl paint")
+    carpet = []
+    for z,width,_,_ in sections:
+        if z in footwell:
+            h = footwell[z]+.009
+            carpet.append([(-width*.872,.709,z),(-width*.78,h,z),(width*.78,h,z),(width*.872,.709,z)])
+    panels = [(i,i+4,i+5,i+1) for row in range(len(carpet)-1) for i in range(row*4,row*4+3)]
+    mesh("Molded footwell carpet",[p for row in carpet for p in row],panels,"#333638","Cabin carpet")
 
     def body_width(z):
         for (a, wa, _, _), (b, wb, _, _) in zip(sections, sections[1:]):
@@ -1873,11 +1926,13 @@ def car():
     bpy.ops.object.convert(target="MESH")
     paint(bpy.context.object, "Plate lettering", "#28372e")
 
-    dark_part("Cabin floor",(0,.745,.275),(1.39,.08,2.44),.018)
     for side in (-1,1):
         dark_part("Door lining",(side*.695,.941,.114),(.083,.386,2.758),.016)
+        dark_part("Lower door lining",(side*.662,.718,.111),(.10,.123,2.54),.038)
         dark_part("Mirror base",(side*.723,1.105,divider+.070),(.046,.085,.049),.014)
-        dark_part("Seat pedestal",(side*.348,.824,seat_z),(.435,.111,.393),.018)
+        dark_part("Seat base trim",(side*.348,.567,seat_z),(.428,.165,.376),.023)
+        for offset in (-.157,.157):
+            dark_part("Seat rail",(side*.348+offset,.498,seat_z),(.034,.045,.428),.008)
         dark_part("Lower sill",(side*.718,.287,.03),(.058,.045,1.854),.014)
         for axle in axles:
             dark_part("Inner wheel well",(side*.50,wheel_height+.169,axle),(.112,.337,.716),.065)
@@ -1898,20 +1953,15 @@ def car():
     mount("PanelMount", (.327,1.089,dash_z-.0945))
     mount("MirrorMount", (0,1.49,mirror_z+.024))
     block("Dashboard reveal",(0,.932,dash_z),(1.345,.006,.002),"#ada798","Satin dashboard insert")
-    dark_part("Center console",(-.035,.848,dash_z+.128),(.184,.158,.284),.009)
+    dark_part("Center console",(-.035,.661,dash_z+.144),(.184,.385,.396),.032)
     dark_part("Display stand",(.327,1.035,dash_z-.112),(.148,.04,.026),.005)
     block("Digital instrument frame",(.327,1.089,dash_z-.103),(.334,.095,.016),
           "#13161a","Display frame",.006)
     trim("Steering column",[(.327,.969,dash_z-.047),(.327,1.09,steering_z-.021)],.038,dark,"Molded graphite")
-    for x in (-0.348,0.348):
-        block("Cloth seat cushion", (x,0.939,seat_z), (0.495,0.151,0.482), "#454946", "Woven seat cloth", 0.065)
-        back = block("Cloth seat back", (x,1.083,seat_z+.203), (0.494,0.442,0.153), "#454946", "Woven seat cloth", 0.066)
-        back.rotation_euler.x = -0.14
-        block("Seat headrest", (x,1.333,seat_z+.248), (0.264,0.179,0.125), "#454946", "Woven seat cloth", 0.050)
-    block("Rear bench", (0,0.985,.804), (1.277,0.241,0.435), "#454946", "Woven seat cloth", 0.063)
-    block("Rear backrest", (0,1.123,.999), (1.223,0.351,0.134), "#454946", "Woven seat cloth", 0.053)
-    for side in (-1,1):
-        block("Rear headrest",(side*.35,1.364,1.02),(.267,.164,.122),"#454946","Woven seat cloth",.042)
+    for x in (-.348,.348):
+        upholstered_seat(x,seat_z)
+    dark_part("Rear bench base",(0,.558,.761),(1.182,.139,.399),.025)
+    upholstered_seat(0,.765,rear=True)
     steering_wheel(steering_z)
     existing = set(bpy.context.scene.objects)
     cabin_details(dash_z)
