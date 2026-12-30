@@ -741,7 +741,9 @@ impl Lesson {
             self.stage = 2.;
         }
         if self.stage == 2. {
-            if x > 5. && z > -0.7 {
+            // During the turn the car can still straddle the side street's
+            // centerline. Judge its lane once the rear clears the main road.
+            if x - t.edge() >= ARROW_JUNCTION_HALF_WIDTH && z >= 0. {
                 self.assess(6, false, OncomingLane);
             }
             if z < -5. || x < -5. || x >= 10. {

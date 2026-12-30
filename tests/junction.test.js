@@ -100,7 +100,7 @@ test('right mirror shows both distant and close traffic in the adjacent lane',as
   }
 });
 
-test('the full keyboard route passes every check from 60 m out with real AI traffic',()=>{
+function driveKeyboardRightTurn(turnAt, unwindAt) {
   const car=start();
   function travelUntil(done, input, limit=1200) {
     for(let i=0;i<limit && !car.crashed && !done();i++) run(car,1,input());
@@ -129,11 +129,26 @@ test('the full keyboard route passes every check from 60 m out with real AI traf
   assert.equal(car.speed,0);
   assert.ok(lineDistance(car)>=0 && lineDistance(car)<=2);
   assert.deepEqual(lessonPoints(car),[1,1,1,1,1,null,null,null]);
-  travelUntil(()=>car.z<=4.1,()=>holdSpeed(3));
-  travelUntil(()=>car.heading<-.9,()=>({...holdSpeed(3),right:true}));
+  travelUntil(()=>car.z<=turnAt,()=>holdSpeed(3));
+  travelUntil(()=>car.heading<unwindAt,()=>({...holdSpeed(3),right:true}));
   travelUntil(()=>Math.abs(car.steering)<=6,()=>({...holdSpeed(3),left:true}));
   travelUntil(()=>car.stage===3,()=>holdSpeed(3));
+  return car;
+}
+
+test('the full keyboard route passes every check from 60 m out with real AI traffic',()=>{
+  assert.deepEqual(lessonPoints(driveKeyboardRightTurn(4.1,-.9)),Array(8).fill(1));
+});
+
+test('turning a little earlier still passes when the car straightens in the correct exit lane',()=>{
+  const car=driveKeyboardRightTurn(5.2,-.78);
   assert.deepEqual(lessonPoints(car),Array(8).fill(1));
+});
+
+test('turning into the opposing exit lane still fails the right-turn check',()=>{
+  const car=driveKeyboardRightTurn(5.6,-1.02);
+  assert.deepEqual(lessonPoints(car),[1,1,1,1,1,1,0,1]);
+  assert.match(car.junction.reasons[6],/對向車道/);
 });
 
 test('a driver who lets the rear car pass can stop behind it and wait for the turn',()=>{
