@@ -71,6 +71,22 @@ def detail(name, center, size, shade, material=None):
                                (2,6,7,3),(3,7,4,0)], shade, material)
 
 
+def weathered_wall(name, center, size, shade, style):
+    obj = detail(name, center, size, shade, f"Stucco Weathered {style}")
+    layer = obj.data.uv_layers.new(name="Wall layout")
+    # Horizontal position runs along each facade, vertical starts at its base.
+    for face in obj.data.polygons:
+        axis = 1 if abs(face.normal.x) > .7 else 0
+        width = size[2] if axis == 1 else size[0]
+        for index in face.loop_indices:
+            v = obj.data.vertices[obj.data.loops[index].vertex_index].co
+            origin = -center[2] if axis == 1 else center[0]
+            layer.data[index].uv = (
+                (v[axis]-origin)/width+.5, (v.z-center[1])/size[1]+.5,
+            )
+    return obj
+
+
 def tiled_roof(x, h, z, a, b, tile):
     # A hipped roof built from overlapping courses of curved ceramic tiles.
     points, faces = [], []
@@ -346,7 +362,7 @@ def build_house(floors,style,variant):
         return detail(name,(face+sign*offset,y,z+dz),(depth,height,width),shade,material)
 
     detail("Foundation",(x,0.12,z),(w+0.14,0.52,d+0.14),"#99938a")
-    detail("Plaster",(x,h/2,z),(w,h,d),wall,"Stucco "+wall)
+    weathered_wall("Plaster",(x,h/2,z),(w,h,d),wall,f"house-{floors}")
     # Long eaves parallel to the road with a raised ridge.
     a,b = w/2+0.64,d/2+0.46
     gable = style != 2
@@ -705,7 +721,7 @@ def merge_street(groups):
             transform = source.matrix_world.copy()
             verts.extend(transform @ v.co for v in data.vertices)
             faces.extend(tuple(offset+i for i in poly.vertices) for poly in data.polygons)
-            if material.name in ("Sakura","Leaves"):
+            if material.name in ("Sakura","Leaves") or material.name.startswith("Stucco Weathered "):
                 uv.extend(tuple(loop.uv) for loop in data.uv_layers.active.data)
         data = bpy.data.meshes.new(material.name)
         data.from_pydata(verts, [], faces)
@@ -759,7 +775,7 @@ def export(name):
         export_format="GLB",
         export_extras=True,
         export_apply=name == "kei-car",
-        export_vertex_color="ACTIVE" if name == "kei-car" else "MATERIAL",
+        export_vertex_color="ACTIVE" if name in {"kei-car", "uturn"} else "MATERIAL",
     )
 
 
@@ -769,8 +785,19 @@ def uturn_corner_house():
     wall, tile, trim = "#c6b8a5", "#424b50", "#44403a"
     stucco = "Stucco " + wall
 
+    plaster_panels = []
+
     def facade(name, offset, y, dz, thickness, rise, span, shade, material=None):
-        return detail(name, (front+offset,y,z+dz), (thickness,rise,span), shade, material)
+        obj = detail(name, (front+offset,y,z+dz), (thickness,rise,span), shade, material)
+        if material == stucco:
+            data = bmesh.new()
+            data.from_mesh(obj.data)
+            street_face = min(data.faces, key=lambda face: face.calc_center_median().x)
+            bmesh.ops.delete(data, geom=[street_face], context="FACES_ONLY")
+            data.to_mesh(obj.data)
+            data.free()
+            plaster_panels.append((y-rise/2, y+rise/2, dz-span/2, dz+span/2))
+        return obj
 
     detail("Corner house foundation",(x,.04,z),(width+.12,.32,depth+.12),"#888077")
     # A setback behind the street-facing panels makes the doorway and glazing recesses real.
@@ -803,6 +830,41 @@ def uturn_corner_house():
         facade("Horizontal window frame",.07,y,1.5,.16,.072,2.08,trim)
     facade("Window sill",-.045,.99,1.5,.30,.08,2.20,"#756c5f")
     facade("Window drip edge",-.14,2.24,1.5,.37,.085,2.22,trim)
+
+    # Bake the eaves, recess shading and rain runoff into the front plaster.
+    # The existing stucco texture still supplies the small-scale grain.
+    points, faces, shades = [], [], []
+    for bottom, top, left, right in plaster_panels:
+        rows, columns = round((top-bottom)/.08), round((right-left)/.045)
+        base = len(points)
+        for row in range(rows+1):
+            y = bottom + (top-bottom)*row/rows
+            for column in range(columns+1):
+                dz = left + (right-left)*column/columns
+                points.append((front,y,z+dz))
+                eaves = .33*exp(-(max(0,height-y)/.33)**2)
+                ground = .17*exp(-(max(0,y-.2)/.36)**2)
+                lintel = .20*exp(-((y-2.27)/.15)**2-((dz-1.5)/1.19)**8)
+                entry = .22*exp(-((y-2.27)/.19)**2-((dz+1.7)/.78)**8)
+                runoff = 0
+                for origin, start, fall, strength in (
+                    (.56,1.01,.48,.20), (2.44,1.01,.62,.23),
+                    (3.43,2.63,1.34,.18), (-2.38,2.30,.88,.12),
+                ):
+                    if y < start:
+                        age = start-y
+                        center = origin + .017*sin(age*7+origin)
+                        runoff += strength*exp(-((dz-center)/(.053+.027*age))**2-age/fall)
+                shade = max(.52, 1-eaves-ground-lintel-entry-runoff)
+                shades.append((shade, shade, min(1,shade+.23*runoff), 1))
+        for row in range(rows):
+            for column in range(columns):
+                i = base + row*(columns+1) + column
+                faces.append((i, i+1, i+columns+2, i+columns+1))
+    plaster = mesh("Corner house weathered facade",points,faces,wall,"Stucco Corner facade")
+    baked = plaster.data.color_attributes.new(name="Facade weathering", type="BYTE_COLOR", domain="POINT")
+    for vertex, shade in zip(baked.data,shades,strict=True):
+        vertex.color = shade
 
 
 def uturn():
@@ -1087,7 +1149,7 @@ def toll_plaza():
         for z in (entry-4,bar-1):
             detail("Column",(x,2.6,z),(.47,5.2,.52),steel)
         z=bar+6
-        detail("Booth",(x,1.46,z),(1.13,2.86,3.7),"#dfdfcf")
+        weathered_wall("Booth",(x,1.46,z),(1.13,2.86,3.7),"#dfdfcf","booth")
         detail("Booth glazing",(x,1.96,z),(1.16,1.14,3.74),"#345361")
         for dz in (-1.82,-.72,.72,1.82):
             detail("Mullion",(x,1.96,z+dz),(1.18,1.2,.06),white,"ETC booth mullion")

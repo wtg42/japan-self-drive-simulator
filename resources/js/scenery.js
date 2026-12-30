@@ -16,7 +16,7 @@ export async function placeScenery(street, loader) {
     key.startsWith('fixture_') ? 'fixtures' : key.startsWith('tree_') ? 'trees' : 'houses'));
   const models = new Map();
   await Promise.all([...libraries].map(async name => {
-    const {scene} = await loader.loadAsync(`/assets/${name}.glb?v=${name === 'fixtures' ? 1 : 2}`);
+    const {scene} = await loader.loadAsync(`/assets/${name}.glb?v=${name === 'fixtures' ? 1 : name === 'houses' ? 3 : 2}`);
     scene.updateMatrixWorld(true);
     for (const root of scene.children) models.set(root.name, root);
   }));

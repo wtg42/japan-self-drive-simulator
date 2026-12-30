@@ -6,7 +6,7 @@ export function sunnySky(sunDirection) {
     depthWrite: false,
     depthTest: false,
     fog: false,
-    uniforms: { sunDirection: { value: sunDirection } },
+    uniforms: { sunDirection: { value: sunDirection }, overcast: { value: 0 } },
     vertexShader: `
       varying vec3 direction;
       void main() {
@@ -17,6 +17,7 @@ export function sunnySky(sunDirection) {
     fragmentShader: `
       varying vec3 direction;
       uniform vec3 sunDirection;
+      uniform float overcast;
 
       float hash(vec2 p) {
         vec3 q = fract(p.xyx * 0.1031);
@@ -66,7 +67,9 @@ export function sunnySky(sunDirection) {
         sky = mix(sky,cloud,body);
         sky += vec3(1.0,0.86,0.61)*(0.48*exp(-23.0*angle) +
           9.0*(1.0-smoothstep(0.009,0.014,angle)))*(1.0-body);
-        gl_FragColor = vec4(sky,1.0);
+        vec3 storm = mix(vec3(.47,.54,.62), vec3(.13,.18,.25), smoothstep(0., .76, elevation));
+        storm *= .79 + .24 * density;
+        gl_FragColor = vec4(mix(sky,storm,overcast),1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

@@ -1,3 +1,5 @@
+import { windshieldRain, wiperSweepAngle } from './windshield-rain.js';
+import { heavyRain } from './heavy-rain.js';
 import { addHeadlightMist } from './night-atmosphere.js';
 import { addLowBeams, illuminateHeadlamps, lightNightStreet, nightPorchPosition, trafficHeadlightProjection } from './uturn-night.js';
 import { placeScenery } from './scenery.js';
@@ -391,11 +393,13 @@ function setupCabin(car, lowBeamsOn) {
     lightStalkMarkings(wiperStalk);
   }
   const updatePanel = instrumentPanel(car, lowBeamsOn);
-  return (state) => {
+  const updateGlass = windshieldRain(car, blades);
+  return (state, rainTime) => {
     signalStalk.rotation.z = state.signalLever * 0.23;
     wiperStalk.rotation.z = -state.wiperLever * 0.23;
-    const sweep = -0.79 * (1 - Math.cos(state.wiperPhase * Math.PI * 2));
+    const sweep = -wiperSweepAngle(state.wiperPhase);
     for (const blade of blades) blade.quaternion.setFromAxisAngle(windshieldNormal, sweep);
+    updateGlass(rainTime, state.wiperPhase);
     updatePanel(state.speed, state.signal, state.blinkOn);
   };
 }
@@ -500,7 +504,7 @@ export async function createScene(container, lesson, nightProfile = null) {
   const streetAsset = uturn ? 'uturn' : etc ? 'etc' : rural ? 'rural' : multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
   const roadPaint = roadPaintTexture();
   const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
-    loader.loadAsync(`/assets/${streetAsset}.glb?v=${uturn ? "uturn-corner-house-1" : rural ? "rural-corner-1" : etc ? "etc-road-paint-1" : "shared-2"}`).then(async map => {
+    loader.loadAsync(`/assets/${streetAsset}.glb?v=${uturn ? "uturn-corner-house-2" : rural ? "rural-corner-1" : etc ? "etc-weathered-booth-1" : "shared-2"}`).then(async map => {
       map.nightPorch = nightPorchPosition(map.scene, nightProfile);
       finishRoadMarkings(map.scene, roadPaint, streetAsset);
       await placeScenery(map.scene,loader);
@@ -616,9 +620,34 @@ export async function createScene(container, lesson, nightProfile = null) {
   }) : [];
   const wheel = car.getObjectByName('SteeringWheel');
   const seat = car.getObjectByName('DriverEye')?.position ?? new THREE.Vector3(0.327, 1.35, 0.31);
-  function render(state, glance = 0) {
+  const normalFog = scene.fog;
+  const rainFog = new THREE.FogExp2(nightProfile ? '#24344a' : '#8999ab', .021);
+  const rainStreaks = heavyRain(Boolean(nightProfile));
+  const skyUniform = scene.getObjectByName('Sunny sky')?.material.uniforms.overcast;
+  const sun = scene.children.find(light => light.isDirectionalLight);
+  const clearSun = sun?.intensity;
+  const dryAsphalt = asphalt?.color.clone();
+  const dryRoughness = asphalt?.roughness;
+  car.add(rainStreaks);
+
+  function render(state, glance = 0, rainTime = null) {
+    const raining = rainTime !== null;
+    if (rainStreaks.visible !== raining) {
+      rainStreaks.visible = raining;
+      scene.fog = raining ? rainFog : normalFog;
+      if (skyUniform) skyUniform.value = Number(raining);
+      if (sun) sun.intensity = raining ? clearSun * .46 : clearSun;
+      if (dryAsphalt) {
+        asphalt.color.copy(dryAsphalt).multiplyScalar(raining ? .67 : 1);
+        asphalt.roughness = raining ? .67 : dryRoughness;
+      }
+    }
+    if (raining) {
+      rainStreaks.material.uniforms.time.value = rainTime;
+      rainStreaks.material.uniforms.speed.value = Math.abs(state.speed);
+    }
     toll?.(state);
-    updateCabin(state);
+    updateCabin(state, rainTime);
     walkers.forEach((update,i)=>update(state.pedestrians[i],state.light.elapsed));
     wheel.rotation.y = THREE.MathUtils.degToRad(state.steering);
     positionCockpit(car, camera, seat, state, glance);
@@ -660,6 +689,8 @@ export async function createScene(container, lesson, nightProfile = null) {
         render(state, glance);
       }
     }
+    await new Promise(requestAnimationFrame);
+    render(start, 0, .5);
     render(start);
   } finally {
     renderer.domElement.style.visibility = '';

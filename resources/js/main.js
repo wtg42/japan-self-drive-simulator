@@ -1,7 +1,8 @@
+import { advanceRainPractice, createRainPractice, isRaining, rainPracticeResult } from './rain-practice.js';
 import './game.css';
 import {
   simulation, createDrive, lessonFromSearch, lessonPoints, lessonScore, lineDistance, mergePending, bindCockpitMouse, moveMouseDrag,
-  advanceDrive,
+  advanceDrive, speedAdvice,
 } from './driving.js';
 import { createScene, easeCockpitGlance } from './scene.js';
 
@@ -26,7 +27,7 @@ const parking = {
 const signal = {
   id:'signal',
   heading:'黃燈亮了，停還是走？',
-  intro:'從停止線前 90 公尺起步，本關限速 40 km/h。留意前車、後照鏡和號誌，判斷能否平穩停車。若已來不及安全停車，確認前方安全後維持車速通過，避免急煞遭追撞。',
+  intro:'從停止線前 90 公尺起步，車速超過本關設定的 40 km/h 會提示。留意前車、後照鏡和號誌，判斷能否平穩停車。若已來不及安全停車，確認前方安全後維持車速通過，避免急煞遭追撞。',
   title:'紅綠燈・直行', description:'跟車接近路口，依車速與剩餘距離判斷。能安全停車就提早按住 Space 平穩煞車。若轉黃時已來不及安全停車，確認前方安全後維持車速，儘快通過路口。',
   items:[
     ['停車位置','若能安全停車，請在白線前 2 公尺內停穩 1 秒。停得太遠時，慢慢靠近再停穩。'],
@@ -92,7 +93,7 @@ const rural = {
 };
 const etc = {
   id:'etc', title:'高速入口・ETC', heading:'過了 ETC，往名護還是那霸？',
-  intro:'沖繩自動車道 E58 模擬入口。進 ETC 前降至 20 km/h 以下，出站直行後有 150 公尺可加速、選道，進入任一匝道即結算。',
+  intro:'沖繩自動車道 E58 模擬入口。選右側 ETC 專用道，進站前降至 20 km/h 以下，出站直行後有 150 公尺可加速、選道，進入任一匝道即結算。',
   description:'從收費站前約 75 公尺起步。找紫色「ETC専用」，提早對準車道，減速徐行，確認欄杆開啟再通過。出站後先直行，再看綠色指示牌，自由選擇往名護或那霸。',
   items:[
     ['辨認 ETC 專用道','依上方看板選道，在分隔島前完成對正。'],
@@ -100,7 +101,7 @@ const etc = {
     ['低速通過收費站','確認欄杆開啟，車尾離開分隔島前維持 20 km/h 以下。'],
     ['出站保持直行','出站後先沿原車道直行，待提示選道再移動。'],
   ],
-  tip:'沖繩自動車道 E58', advice:'出站後建議維持 40 km/h 以下，留意匝道指示。往名護是北上（日文「下り」），往那霸是南下（日文「上り」）。本關為模擬配置，實際交流道請依現場標示行駛。',
+  tip:'沖繩自動車道 E58', advice:'離開收費車道後可加速，先保持直行，待選道提示出現再依匝道指示行駛。往名護是北上（日文「下り」），往那霸是南下（日文「上り」）。本關為模擬配置，實際交流道請依現場標示行駛。',
 };
 const uturn = {
   id:'uturn', title:'U 型迴轉', heading:'看號誌、等車流，再迴轉',
@@ -125,13 +126,13 @@ const phases = {red:'紅燈',green:'綠燈',yellow:'黃燈'};
 
 function updateSignalHud() {
   const light = car.light;
-  const over40 = mode === 'driving' && Math.abs(car.speed)*3.6 > 40;
-  const hideSpeedWarning = !(over40 && (lesson === signal || (lesson === etc && car.stage >= 2)));
+  const speed = speedAdvice(lesson.id, car);
+  const hideSpeedWarning = !(lesson === signal && mode === 'driving' && speed?.exceeded);
   if (speedWarning.hidden !== hideSpeedWarning) speedWarning.hidden = hideSpeedWarning;
   if (car.etc) {
     signalHud.hidden = mode !== 'driving';
     if (signalHud.hidden) return;
-    const fast = car.stage<2 && Math.abs(car.speed)*3.6>20;
+    const fast = speed?.exceeded;
     const status = car.stage===0 ? '進站前降至 20 km/h 以下'
       : car.stage===1 ? (car.junction.entered ? '感應成功 · 徐行通過' : '徐行 · 注意欄杆') : car.junction.checks[3]===null ? '出站直行'
       : '距分岔 · 兩側皆可';
@@ -146,7 +147,7 @@ function updateSignalHud() {
     signalHud.hidden = mode !== 'driving';
     if (signalHud.hidden) return;
     const distance = lineDistance(car);
-    const fast = Math.abs(car.speed)*3.6>30;
+    const fast = speed.exceeded;
     const target = car.stage===2 ? '終點' : '停止線';
     const status = car.stopped===3
       ? (car.lookedLeft && car.lookedRight ? '已查看左右 · 留意來車'
@@ -228,6 +229,8 @@ const keys = new Set();
 const pointers = new Map();
 const viewport = find('viewport');
 let car = simulation ? createDrive(Math.random, lesson.id) : null;
+let rain = createRainPractice();
+const touchWiper = find('touch-wiper');
 let render;
 let hub = {x:.5, y:.87};
 let mode = 'ready';
@@ -288,6 +291,10 @@ function showOverlay(title, description, action, kicker = `練習 ${numbers[less
   if (next) nextLesson.textContent = `下一關・${next.title} →`;
   find('overlay-title').textContent = title;
   find('overlay-description').textContent = description;
+  const rainResult = mode === 'complete' || mode === 'crashed' ? rainPracticeResult(rain) : null;
+  const extra = find('rain-result');
+  extra.hidden = rainResult === null;
+  if (rainResult !== null) extra.textContent = `額外項目・雨刷使用 ${rainResult ? '通過' : '未通過'}`;
   find('overlay-kicker').lastChild.textContent = ` ${kicker}`;
   start.textContent = action;
   overlay.hidden = false;
@@ -301,6 +308,7 @@ function message(text) {
 function reset(play = false) {
   if (!render) return;
   car = createDrive(Math.random, lesson.id);
+  rain = createRainPractice();
   cameraGlance = 0;
   updateProgress();
   clearControls();
@@ -424,6 +432,7 @@ for (const button of find('touch-controls').querySelectorAll('button')) {
     event.preventDefault();
     button.setPointerCapture(event.pointerId);
     if (button===handbrakeButton) toggleHandbrake = !toggleHandbrake;
+    else if (button === touchWiper) stalkPresses.add(car.wiping ? 'wiperOff' : 'wiperOn');
     else if (button.dataset.control==='ControlRight') stalkPresses.add('ControlRight');
     else pointers.set(event.pointerId, button.dataset.control);
   });
@@ -454,7 +463,9 @@ function frame(time) {
     const lookedLeft = car.lookedLeft;
     const lookedRight = car.lookedRight;
     advanceDrive(car, input, dt, drag);
+    const rainStarted = advanceRainPractice(rain, dt, car.wiping);
     if (car.event) message(car.event);
+    else if (rainStarted) message('開始下大雨，能見度降低。請開啟雨刷並維持到練習結束。');
     else if (input.toggleSteeringSpeed) message(car.lowSteeringSpeed ? '鍵盤轉向已切換為低速' : '鍵盤轉向已切換為高速');
     else if (!car.rural && (lookedLeft !== car.lookedLeft || lookedRight !== car.lookedRight)) {
       if (car.lookedLeft && car.lookedRight) message('已確認左右。左轉看近側，右轉等雙向都有空檔。');
@@ -511,8 +522,11 @@ function frame(time) {
   cameraGlance = easeCockpitGlance(cameraGlance, mode === 'driving' ? glanceTarget : 0, dt);
   // Keep input and physics responsive while limiting WebGL work to 30 FPS.
   if (time + 0.5 >= nextRenderTime) {
-    const projected = render(car, cameraGlance);
+    const projected = render(car, cameraGlance, isRaining(rain) ? rain.elapsed - rain.startsAt : null);
     if (projected) hub = projected;
+    if (touchWiper.getAttribute('aria-pressed') !== String(car.wiping)) {
+      touchWiper.setAttribute('aria-pressed', String(car.wiping));
+    }
     nextRenderTime += renderInterval;
     if (nextRenderTime <= time) nextRenderTime = time + renderInterval;
   }

@@ -22,6 +22,12 @@ export function lessonFromSearch(search) {
   return ['parking', 'signal', 'straight', 'right', 'green-right', 'rural', 'etc', 'uturn'].includes(id) ? id : 'parking';
 }
 
+export function speedAdvice(lesson, {stage, speed}) {
+  const limit = lesson === 'signal' ? 40 : lesson === 'rural' ? 30
+    : lesson === 'etc' && stage < 2 ? 20 : null;
+  return limit === null ? null : {limit, exceeded: Math.abs(speed) > limit / 3.6};
+}
+
 function uturnTraffic() {
   const {laneWidth,stopLine,sideStopOffset,queueGap}=road.uturn;
   // Leave a small gap between the lead car's bumper and each stop line.
@@ -81,7 +87,7 @@ export function createDrive(random = Math.random, lesson = 'parking') {
     car.traffic = uturnTraffic();
   }
   if (lesson === 'etc') {
-    car.etc = (random()<.5 ? -1 : 1)*road.etc.center;
+    car.etc = road.etc.center;
     car.junction = {checks:Array(4).fill(null), reasons:[]};
     car.x=0;
     car.z=road.etc.start;

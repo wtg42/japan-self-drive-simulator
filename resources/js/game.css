@@ -141,3 +141,6 @@ dialog dd{margin:0}
 @media(pointer:coarse){.touch-controls{flex-wrap:wrap}.touch-controls button{min-width:40px}}
 #handbrake-lamp{color:#ffbeab;border-left:1px solid #ffffff52;padding-left:8px;font-size:13px;align-self:center}
 #handbrake-toggle[aria-pressed=true]{background:#a02d24;color:white;border-color:#a02d24}
+
+#rain-result:not([hidden]){margin:8px 0;color:#ffcb9b;font-size:13px;font-weight:700}
+#touch-wiper[aria-pressed=true]{background:#dbe9e3;border-color:#9bb8ac}

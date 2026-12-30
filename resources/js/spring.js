@@ -244,6 +244,41 @@ export function finishRoadMarkings(root, map, asset) {
   });
 }
 
+function weatheredStucco(source, style) {
+  const floors = style === 'house-2' ? 2 : 1;
+  const booth = style === 'booth';
+  return texture(512, (ctx, size, random) => {
+    if (source?.image) {
+      const tiles = booth ? 1 : 2;
+      for (let y = 0; y < floors; y++) {
+        for (let x = 0; x < tiles; x++) {
+          ctx.drawImage(source.image, x * size / tiles, y * size / floors, size / tiles, size / floors);
+        }
+      }
+    } else {
+      ctx.fillStyle = '#a8a8a8';
+      ctx.fillRect(0, 0, size, size);
+    }
+    const image = ctx.getImageData(0, 0, size, size);
+    for (let y = 0; y < size; y++) {
+      const height = 1 - y / (size - 1);
+      const eave = (booth ? .20 : .27) * Math.exp(-(1 - height) * 22 * floors);
+      const damp = .15 * Math.exp(-height * 13 * floors);
+      for (let x = 0; x < size; x++) {
+        const u = x / (size - 1);
+        const edge = Math.min(u, 1 - u);
+        const streak = .11 * Math.exp(-Math.abs(edge - .023 - .004 * Math.sin(height * 31)) * 85)
+          * (.35 + .65 * Math.sin(height * Math.PI));
+        const grain = .99 + .02 * random();
+        const shade = grain * (1 - eave - damp - streak);
+        const offset = 4 * (y * size + x);
+        for (let channel = 0; channel < 3; channel++) image.data[offset + channel] *= shade;
+      }
+    }
+    ctx.putImageData(image, 0, 0);
+  });
+}
+
 export function springScene(scene, renderer, street, car, materials, sky, rural=false, night=false) {
   if (sky) {
     scene.environment = sky;
@@ -314,7 +349,27 @@ export function springScene(scene, renderer, street, car, materials, sky, rural=
       m.roughness = .7;
     }
     if (kind === 'Asphalt') m.color.set('#837e79');
-    if (kind === 'Window') m.color.set('#9fb6bf');
+    if (kind === 'Window') {
+      m.color.set(night ? '#9fb6bf' : '#889fac');
+      m.roughness = night ? .78 : .50;
+    }
+    if (m.name.startsWith('Stucco Weathered ')) {
+      if (!maps.has(m.name)) {
+        const style = m.name.split(' ').at(-1);
+        const map = weatheredStucco(materials.Stucco?.map, style);
+        const normalMap = materials.Stucco?.normalMap.clone();
+        if (normalMap) {
+          normalMap.repeat.set(style === 'booth' ? 1 : 2, style === 'house-2' ? 2 : 1);
+        }
+        maps.set(m.name, {map, normalMap: normalMap ?? null});
+      }
+      Object.assign(m, maps.get(m.name));
+      m.normalScale.setScalar(.66);
+      m.roughness = .96;
+      if (!finished.has(m)) m.color.multiplyScalar(surfaces.Stucco.gain);
+      finished.add(m);
+      return;
+    }
     if (materials[kind]) {
       const {width, normal, tint} = surfaces[kind];
       Object.assign(m, materials[kind]);

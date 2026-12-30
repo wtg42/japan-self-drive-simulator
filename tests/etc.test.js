@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {createDrive,stepDrive,lessonFromSearch,lessonPoints,road} from '../resources/js/driving.js';
 
 const start = (random=.9) => createDrive(()=>random,'etc');
-function approach(random=.9) {
-  const car=start(random);
+function approach() {
+  const car=start();
   car.x=car.etc;
   car.z=road.etc.entry+2;
   return car;
@@ -16,30 +16,48 @@ function cruise(car,kmh,seconds,hz=60) {
   }
 }
 
-test('ETC starts between two lanes with the dedicated lane on either side',()=>{
+test('ETC always starts with the dedicated lane on the right, regardless of the random draw',()=>{
   assert.equal(lessonFromSearch('?lesson=etc'),'etc');
   for(const random of [.1,.9]){
     const car=start(random);
-    assert.equal(car.etc,random<.5?-road.etc.center:road.etc.center);
+    assert.equal(car.etc,road.etc.center);
     assert.equal(car.x,0);
     assert.ok(car.z-road.etc.entry>60);
     assert.deepEqual(lessonPoints(car),Array(5).fill(null));
   }
 });
-test('both dedicated lanes accept a continuous 20 km/h passage',()=>{
-  for(const random of [.1,.9]) for(const hz of [20,30,60,144]){
-    const car=approach(random);
+test('the right ETC lane accepts a continuous 20 km/h passage',()=>{
+  for(const hz of [20,30,60,144]){
+    const car=approach();
     cruise(car,20,2,hz);
     assert.equal(car.stage,1);
     assert.deepEqual(lessonPoints(car),[1,1,null,null,null]);
     cruise(car,20,8,hz);
     assert.equal(car.stage,2);
     assert.deepEqual(lessonPoints(car),[1,1,1,1,null]);
-    follow(car,random<.5?-1:1,hz);
+    follow(car,1,hz);
     assert.equal(car.stage,3);
     assert.deepEqual(lessonPoints(car),[1,1,1,1,1]);
   }
 });
+test('ETC grades the 20 km/h entry boundary and allows 55 km/h after the collection lane', () => {
+  for (const [kmh, expected] of [[20, 1], [20.01, 0]]) {
+    const car = approach();
+    Object.assign(car, {z:road.etc.entry+1, speed:kmh/3.6});
+    stepDrive(car, {}, 0);
+    assert.equal(car.stage, 1);
+    assert.equal(lessonPoints(car)[1], expected);
+  }
+
+  const car = approach();
+  cruise(car,20,2);
+  cruise(car,20,8);
+  assert.equal(car.stage,2);
+  cruise(car,55,1);
+  assert.deepEqual(lessonPoints(car).slice(0,4),[1,1,1,1]);
+  assert.equal(car.collisions,0);
+});
+
 test('一般 ends the exercise before the booth with a failed lane choice',()=>{
   const car=approach();
   car.x*=-1;
@@ -100,15 +118,15 @@ function follow(car,side,hz=60){
   }
 }
 
-test('either branch finishes immediately after a 150 m acceleration section from either ETC lane',()=>{
-  for(const lane of [.1,.9]) for(const route of [.1,.9]) for(const hz of [20,30,60,144]){
-    const car=start(lane);
+test('either branch finishes immediately after a 150 m acceleration section from the right ETC lane',()=>{
+  for(const route of [-1,1]) for(const hz of [20,30,60,144]){
+    const car=start();
     assert.equal(car.destination,undefined);
     assert.equal(road.etc.straightEnd-road.etc.fork,150);
-    assert.equal(car.etc,lane<.5?-road.etc.center:road.etc.center);
-    follow(car,route<.5?-1:1,hz);
+    assert.equal(car.etc,road.etc.center);
+    follow(car,route,hz);
     assert.equal(car.stage,3);
-    assert.equal(Math.sign(car.x),route<.5?-1:1);
+    assert.equal(Math.sign(car.x),route);
     assert.ok(car.speed>9);
     assert.ok(car.z>road.etc.fork);
     assert.deepEqual(lessonPoints(car),[1,1,1,1,1]);
@@ -116,17 +134,15 @@ test('either branch finishes immediately after a 150 m acceleration section from
 });
 
 test('the front bumper crossing the fork ends the run on that frame',()=>{
-  for(const random of [.1,.9]){
-    const car=approach(random);
-    cruise(car,18,10);
-    car.z=road.etc.fork+1.85;
-    stepDrive(car,{},1/60);
-    assert.equal(car.stage,3);
-    assert.deepEqual(lessonPoints(car),[1,1,1,1,1]);
-    const end=car.z;
-    stepDrive(car,{accelerate:true},1/60);
-    assert.equal(car.z,end);
-  }
+  const car=approach();
+  cruise(car,18,10);
+  car.z=road.etc.fork+1.85;
+  stepDrive(car,{},1/60);
+  assert.equal(car.stage,3);
+  assert.deepEqual(lessonPoints(car),[1,1,1,1,1]);
+  const end=car.z;
+  stepDrive(car,{accelerate:true},1/60);
+  assert.equal(car.z,end);
 });
 
 test('the fork divider stops a centered car without completing the run',()=>{
