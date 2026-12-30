@@ -189,10 +189,7 @@ export function bindCockpitMouse(view, getHub, pick, press) {
     event.preventDefault();
     view.setPointerCapture(event.pointerId);
     grip = {id:event.pointerId, part, x:event.clientX, y:event.clientY, wheel:null};
-    if (part === 'wheel') {
-      grip.wheel = startMouseDrag(event.clientX, rect, getHub());
-      view.classList.add('hub-meter');
-    }
+    if (part === 'wheel') grip.wheel = startMouseDrag(event.clientX, rect, getHub());
     view.style.cursor = 'grabbing';
   });
   view.addEventListener('pointermove', event => {

@@ -1,11 +1,13 @@
-import { addLowBeams, illuminateHeadlamps, lightUturnStreet, trafficHeadlightProjection } from './uturn-night.js';
+import { addHeadlightMist } from './night-atmosphere.js';
+import { addLowBeams, illuminateHeadlamps, lightNightStreet, nightPorchPosition, trafficHeadlightProjection } from './uturn-night.js';
 import { placeScenery } from './scenery.js';
-import { captureStreet, fasciaVents, instrumentPanel, loadDaylight, loadSurfaces, rearView, springScene } from './spring.js';
+import { captureStreet, fasciaVents, finishRoadMarkings, instrumentPanel, lightStalkMarkings, loadDaylight, loadSurfaces, rearView, roadPaintTexture, springScene } from './spring.js';
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { road, parkedVehicles, signalLine, arrowLine, branchZ } from './driving.js';
+import { constants } from './drive-engine.js';
+import { createDrive, lineDistance, road, stepDrive, parkedVehicles, signalLine, arrowLine, branchZ } from './driving.js';
 
 function surfaceLabel(text, { width = 256, height = 128, color = '#fff8e3', font = 82 } = {}) {
   const canvas = Object.assign(document.createElement('canvas'), { width, height });
@@ -77,7 +79,7 @@ export function signalCrossing(asphalt, wide=false, multilane=false, opposing=fa
   group.position.z = signalLine;
   const metal = new THREE.MeshStandardMaterial({color:0x778284, roughness:.67});
   const shell = new THREE.MeshStandardMaterial({color:0x243137, roughness:.74});
-  const paint = new THREE.MeshStandardMaterial({color:0xf9f5e5});
+  const paint = new THREE.MeshStandardMaterial({name:"Road paint",color:0xf9f5e5});
   function part(geometry, material, x, y, z) {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x,y,z);
@@ -378,13 +380,17 @@ function contactShadow() {
   return shadow;
 }
 
-function setupCabin(car) {
+function setupCabin(car, lowBeamsOn) {
   const signalStalk = car.getObjectByName('SignalStalk');
   const wiperStalk = car.getObjectByName('WiperStalk');
   const blades = ['LeftWiper', 'RightWiper'].map(name => car.getObjectByName(name));
   const windshieldNormal = new THREE.Vector3(0, -blades[0].userData.glassSlope, 1).normalize();
   fasciaVents(car);
-  const updatePanel = instrumentPanel(car);
+  if (lowBeamsOn) {
+    lightStalkMarkings(signalStalk);
+    lightStalkMarkings(wiperStalk);
+  }
+  const updatePanel = instrumentPanel(car, lowBeamsOn);
   return (state) => {
     signalStalk.rotation.z = state.signalLever * 0.23;
     wiperStalk.rotation.z = -state.wiperLever * 0.23;
@@ -473,7 +479,12 @@ function tollEquipment(scene) {
   };
 }
 
-export async function createScene(container, wide=false, multilane=false, rural=false, etc=false, uturn=false) {
+export async function createScene(container, lesson, nightProfile = null) {
+  const multilane = lesson === 'green-right';
+  const wide = multilane || lesson === 'straight' || lesson === 'right';
+  const rural = lesson === 'rural';
+  const etc = lesson === 'etc';
+  const uturn = lesson === 'uturn';
   const standalone=rural || etc || uturn;
   const scene = new THREE.Scene();
   // Keep the side view consistent, limiting vertical zoom on narrow screens.
@@ -487,20 +498,23 @@ export async function createScene(container, wide=false, multilane=false, rural=
 
   const loader = new GLTFLoader();
   const streetAsset = uturn ? 'uturn' : etc ? 'etc' : rural ? 'rural' : multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
+  const roadPaint = roadPaintTexture();
   const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
-    loader.loadAsync(`/assets/${streetAsset}.glb?v=${uturn ? "uturn-signals-1" : rural ? "rural-corner-1" : "shared-2"}`).then(async map => {
+    loader.loadAsync(`/assets/${streetAsset}.glb?v=${uturn ? "uturn-corner-house-1" : rural ? "rural-corner-1" : etc ? "etc-road-paint-1" : "shared-2"}`).then(async map => {
+      map.nightPorch = nightPorchPosition(map.scene, nightProfile);
+      finishRoadMarkings(map.scene, roadPaint, streetAsset);
       await placeScenery(map.scene,loader);
       return map;
     }),
     loader.loadAsync('/assets/kei-car.glb?v=exterior-1'),
     loadSurfaces(),
-    !uturn && renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
+    !nightProfile && renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
     multilane ? loader.loadAsync('/assets/pedestrian.glb') : null,
   ]);
   const car = vehicle.scene;
   scene.add(street.scene, car);
-  springScene(scene, renderer, street.scene, car, materials, sky, standalone, uturn);
-  if (uturn) lightUturnStreet(scene, street.scene, road.uturn);
+  springScene(scene, renderer, street.scene, car, materials, sky, standalone, Boolean(nightProfile));
+  if (nightProfile) lightNightStreet(scene, street.scene, nightProfile, road.uturn, street.nightPorch);
   if (rural) ruralSignage(scene);
   else if (!wide && !standalone) addSignage(scene);
   if (!standalone) addHorizon(scene);
@@ -511,25 +525,30 @@ export async function createScene(container, wide=false, multilane=false, rural=
   });
   const toll = etc ? tollEquipment(scene) : null;
   const crossing = uturn ? uturnSignals() : standalone ? null : signalCrossing(asphalt,wide,multilane);
-  if (crossing) scene.add(crossing.group);
+  if (crossing) {
+    scene.add(crossing.group);
+    finishRoadMarkings(crossing.group, roadPaint);
+  }
   const opposite = wide ? signalCrossing(asphalt,true,multilane,true) : null;
   if (opposite) {
     const pivot = new THREE.Group();
     pivot.rotation.y = Math.PI;
     pivot.add(opposite.group);
     scene.add(pivot);
+    finishRoadMarkings(pivot, roadPaint);
   }
   const colors = etc ? [] : ['#596b77', '#a3ac99', '#8c4e43'];
   if (wide) colors.push('#d7a04b');
   if (multilane) colors.push('#e3ded2','#717d8b','#913f34','#f1eee6','#2f5057');
   if (uturn) colors.push('#d7a04b','#e3ded2','#2f5057');
-  if (uturn) illuminateHeadlamps(car);
   const template = etc ? null : trafficModel(car);
-  if (uturn) {
-    template.add(trafficHeadlightProjection());
-    addLowBeams(car);
-  }
   const traffic = colors.map((color) => otherCar(template, color));
+  if (nightProfile) {
+    illuminateHeadlamps([car, ...traffic]);
+    const projection = trafficHeadlightProjection();
+    for (const model of traffic) model.add(projection.clone());
+    addLowBeams(car, uturn ? 360 : undefined);
+  }
   const brakeLights = traffic.map(model => {
     const lamps = [];
     model.traverse(part => {
@@ -559,6 +578,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
   // The reflection capture ran before the parked cars were in place.
   renderer.shadowMap.needsUpdate = true;
   const updateMirror = rearView(scene,renderer,car,wide || rural || uturn,rural || uturn);
+  if (uturn && nightProfile) addHeadlightMist(car);
 
   function resize() {
     const { clientWidth: width, clientHeight: height } = container;
@@ -572,7 +592,7 @@ export async function createScene(container, wide=false, multilane=false, rural=
   new ResizeObserver(resize).observe(container);
   resize();
 
-  const updateCabin = setupCabin(car);
+  const updateCabin = setupCabin(car, Boolean(nightProfile));
   // Each copy needs its own skeleton and mixer. Geometry and clips are shared.
   const walkers = pedestrian ? [null, '#35a7a0', '#ca4854', '#527cc9'].map(color=>{
     const model = cloneSkeleton(pedestrian.scene);
@@ -612,20 +632,85 @@ export async function createScene(container, wide=false, multilane=false, rural=
     for (const [index, vehicle] of vehicles.entries()) {
       traffic[index].position.set(vehicle.x, 0.018, vehicle.z);
       traffic[index].rotation.y = vehicle.heading;
-      for (const lamp of brakeLights[index]) lamp.emissiveIntensity = vehicle.braking ? 2.2 : uturn ? .65 : 0;
+      for (const lamp of brakeLights[index]) lamp.emissiveIntensity = vehicle.braking ? 2.2 : nightProfile ? .65 : 0;
     }
     updateMirror(state);
     renderer.render(scene, camera);
     // Keep the last forward-facing reference while the driver looks sideways.
     return glance ? null : wheelCenter(camera, wheel);
   }
+  if (nightProfile) {
+    // Compile both lighting configurations before play. The mirrors hide the
+    // player car and its headlights during their render passes.
+    await renderer.compileAsync(scene, camera);
+    car.visible = false;
+    try {
+      await renderer.compileAsync(scene, camera);
+    } finally {
+      car.visible = true;
+    }
+  }
+  const start = createDrive(() => .5, lesson);
+  renderer.domElement.style.visibility = 'hidden';
+  try {
+    // Draw the actual view and mirror passes while the loading overlay is up.
+    for (const [state, glances] of warmupViews(start, lesson)) {
+      for (const glance of glances) {
+        await new Promise(requestAnimationFrame);
+        render(state, glance);
+      }
+    }
+    render(start);
+  } finally {
+    renderer.domElement.style.visibility = '';
+  }
   render.pickControl = cockpitPicker(camera, wheel, car.getObjectByName('WiperStalk'), car.getObjectByName('SignalStalk'));
   return render;
+}
+
+function warmupViews(start, lesson) {
+  const [carHalfLength] = constants;
+  const margin = carHalfLength + .15;
+  const survey = [0, 1, -1];
+
+  if (lesson === 'parking') return [[{...start, x: road.stopX - margin}, survey]];
+  if (lesson === 'rural') {
+    return road.rural.stops.map(z => [{...start, z: z + margin}, survey]);
+  }
+  if (lesson === 'etc') {
+    return [
+      [{...start, z: road.etc.entry + margin}, survey],
+      [{...start, z: road.etc.bar - 2, junction: {...start.junction, entered: true}}, [0]],
+      [{...start, z: road.etc.straightEnd - 20}, [0]],
+    ];
+  }
+
+  const atStop = {...start, z: start.light.line + margin, light: {...start.light}};
+  if (lesson === 'uturn') {
+    Object.assign(atStop.light, {arrow: 'right', crossArrow: 'left'});
+    // Recreate the measured braking view. The mirror sees different traffic
+    // during the cross green than it does after the right arrow comes on.
+    const approach = createDrive(() => .5, 'uturn');
+    const dt = 1 / 60;
+    for (let frame = 0; frame < 1200 && lineDistance(approach) > .67; frame++) {
+      const target = Math.min(7, Math.sqrt((lineDistance(approach) - .3) * 5));
+      stepDrive(approach, {brake: approach.speed > target + .1, accelerate: approach.speed < target}, dt);
+    }
+    return [[atStop, survey], [approach, [0]]];
+  }
+  if (lesson === 'straight' || lesson === 'right') atStop.light.arrow = lesson;
+  return [[atStop, survey]];
 }
 
 export function wheelCenter(camera, wheel) {
   const p = wheel.getWorldPosition(new THREE.Vector3()).project(camera);
   return { x: (1 + p.x) / 2, y: (1 - p.y) / 2 };
+}
+
+export function easeCockpitGlance(current, target, dt) {
+  const angle = THREE.MathUtils.damp(current, target, 14, dt);
+  // Reach exact center so the mouse can refresh its steering-wheel reference.
+  return Math.abs(angle - target) < .002 ? target : angle;
 }
 
 export function positionCockpit(car, camera, seat, state, glance = 0) {
@@ -642,7 +727,7 @@ export function positionCockpit(car, camera, seat, state, glance = 0) {
   car.rotation.set(pitch, state.heading, 0, 'YXZ');
   // Leave a small relative motion between the driver's head and the dashboard.
   camera.position.copy(seat);
-  if (glance < 0) camera.position.z -= .17;
+  camera.position.z += .17 * Math.min(0, glance);
   camera.position.applyQuaternion(car.quaternion).add(car.position);
   camera.position.y -= lift * .35;
   camera.quaternion.copy(car.quaternion);

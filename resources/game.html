@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#f6f5f0">
   <link rel="icon" href="data:,">
   <title>日本自駕練習 | Japan Drive</title>
-  <link rel="stylesheet" href="/build/game.css?v=braking-1">
-  <script type="module" src="/build/game.js?v=keyboard-speed-bands-1"></script>
+  <link rel="stylesheet" href="/build/game.css?v=steering-hud-1">
+  <script type="module" src="/build/game.js?v=uturn-cross-green-warmup-1"></script>
 </head>
 <body>
   <header class="top">
@@ -38,14 +38,7 @@
       <section class="game-panel" aria-label="自駕模擬畫面">
         <div class="viewport" id="viewport">
           <div id="scene" aria-hidden="true"></div>
-          <div class="steering-meter" id="steering-meter" role="group" aria-label="方向盤角度與轉向輸入">
-            <div class="steering-readout">
-              <span class="scene-chip"><span></span>住宅街・停車場出口</span>
-              <strong id="wheel-angle">正中 0°</strong>
-              <span id="steering-input">高速 · 360°/s</span>
-            </div>
-            <div class="steering-track" aria-hidden="true"><i></i><b></b></div>
-          </div>
+          <span class="scene-chip"><span></span>住宅街・停車場出口</span>
           <div class="speed" aria-label="車速"><span id="speed">00</span><small>km/h</small><strong id="handbrake-lamp" role="status" hidden>手煞車已拉起</strong></div>
           <div id="signal-hud" hidden><i></i><b></b><strong id="signal-speed-warning" style="color:#ffc18a" hidden>超過 40 km/h</strong><span></span></div>
           <div class="notice" id="notice" aria-live="polite"></div>

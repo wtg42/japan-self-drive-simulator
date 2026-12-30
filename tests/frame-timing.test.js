@@ -4,6 +4,25 @@ import {
   advanceDrive, createDrive, mouseDragTurn, road, stepDrive,
 } from '../resources/js/driving.js';
 
+import * as scene from '../resources/js/scene.js';
+
+test('the glance eases toward either side and returns to center at any frame rate', () => {
+  for (const direction of [-1, 1]) {
+    for (const hz of [20, 30, 60, 144]) {
+      const first = scene.easeCockpitGlance(0, direction, 1 / hz);
+      assert.ok(first * direction > 0 && first * direction < 1);
+      let glance = 0;
+      for (let i = 0; i < hz / 4; i++) glance = scene.easeCockpitGlance(glance, direction, 1 / hz);
+      assert.ok(glance * direction > .95 && glance * direction < 1);
+      const returning = scene.easeCockpitGlance(glance, 0, 1 / hz);
+      assert.ok(returning * direction > 0 && Math.abs(returning) < Math.abs(glance));
+      const crossed = scene.easeCockpitGlance(glance, -direction, .25);
+      assert.ok(crossed * direction < 0 && Math.abs(crossed) < 1);
+      assert.equal(scene.easeCockpitGlance(returning, 0, 1), 0);
+    }
+  }
+});
+
 const frameRates = [1, 5, 10, 15, 20, 30, 60, 144];
 
 function openRoad(speed = 0) {

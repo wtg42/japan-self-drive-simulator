@@ -1,9 +1,9 @@
 import './game.css';
 import {
-  simulation, createDrive, lessonFromSearch, lessonPoints, lessonScore, lineDistance, mergePending, bindCockpitMouse, moveMouseDrag, meterWidth,
-  steeringMeter, advanceDrive,
+  simulation, createDrive, lessonFromSearch, lessonPoints, lessonScore, lineDistance, mergePending, bindCockpitMouse, moveMouseDrag,
+  advanceDrive,
 } from './driving.js';
-import { createScene } from './scene.js';
+import { createScene, easeCockpitGlance } from './scene.js';
 
 const find = (id) => document.getElementById(id);
 const start = find('start');
@@ -117,9 +117,10 @@ const uturn = {
   tip:'右轉箭頭亮起，仍須確認來車',advice:'右方車輛可能同時依左轉箭頭通行。先禮讓左轉車，確認路口與斑馬線淨空後再迴轉。',
 };
 const lessons = [parking, signal, arrowStraight, rightTurn, greenRight, rural, etc, uturn];
+const nightLessons = new Set([parking, greenRight, uturn]);
 const usesJunctionScene = item => item === arrowStraight || item === rightTurn || item === greenRight;
 const numbers = ['01','02','03 A','03 B','04','05','06','07'];
-let lesson = lessons.find(item => item.id === lessonFromSearch(location.search));
+const lesson = lessons.find(item => item.id === lessonFromSearch(location.search));
 const phases = {red:'紅燈',green:'綠燈',yellow:'黃燈'};
 
 function updateSignalHud() {
@@ -209,9 +210,6 @@ function updateSignalHud() {
   if (signalHud.lastElementChild.textContent !== label) signalHud.lastElementChild.textContent = label;
 }
 const speed = find('speed');
-const wheelAngle = find('wheel-angle');
-const meter = find('steering-meter');
-const steeringInput = find('steering-input');
 const controls = {
   KeyW: 'accelerate', ArrowUp: 'accelerate',
   KeyS: 'reverse', ArrowDown: 'reverse',
@@ -229,15 +227,14 @@ const stalkPresses = new Set();
 const keys = new Set();
 const pointers = new Map();
 const viewport = find('viewport');
-let lastTarget = 0;
 let car = simulation ? createDrive(Math.random, lesson.id) : null;
 let render;
 let hub = {x:.5, y:.87};
-meter.style.setProperty('--meter-width', `${meterWidth * 100}%`);
 let mode = 'ready';
 const renderInterval = 1000 / 30;
 let nextRenderTime = 0;
 let lastTime = 0;
+let cameraGlance = 0;
 let hideNotice = 0;
 let lastSpeed = '';
 let otherView;
@@ -250,7 +247,6 @@ function clearControls() {
   stalkPresses.clear();
   pointers.clear();
   mouse.release();
-  viewport.classList.remove('hub-meter');
 }
 
 function updateProgress() {
@@ -305,6 +301,7 @@ function message(text) {
 function reset(play = false) {
   if (!render) return;
   car = createDrive(Math.random, lesson.id);
+  cameraGlance = 0;
   updateProgress();
   clearControls();
   notice.textContent = '';
@@ -328,7 +325,6 @@ function begin() {
   mode = 'driving';
   lastTime = performance.now();
   overlay.hidden = true;
-  viewport.classList.add('hub-meter');
   start.blur();
   if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
 }
@@ -337,14 +333,7 @@ function selectLesson(selected) {
   if (!render || !selected || lesson === selected) return;
   const url = new URL(location.href);
   url.searchParams.set('lesson', selected.id);
-  if (lesson===uturn || selected===uturn || lesson===etc || selected===etc || lesson===rural || selected===rural || usesJunctionScene(lesson) || usesJunctionScene(selected)) {
-    location.assign(url);
-    return;
-  }
-  lesson = selected;
-  history.replaceState(null, '', url);
-  displayLesson();
-  reset();
+  location.assign(url);
 }
 
 function displayLesson() {
@@ -356,6 +345,10 @@ function displayLesson() {
   find('lesson-title').textContent = lesson.title;
   find('safety').querySelector('strong').textContent = isSignal ? '全程無碰撞（含路緣）' : '全程無碰撞';
   document.querySelector('.scene-chip').lastChild.textContent = lesson===uturn ? '夜間路口・U 型迴轉' : lesson===etc ? '高速入口・ETC 卡已插入' : lesson===rural ? '田間道路・靠左直行' : lesson===arrowStraight ? '十字路口・直行' : usesJunctionScene(lesson) ? '十字路口・右轉' : isSignal ? '住宅街・紅綠燈' : '住宅街・停車場出口';
+  if (nightLessons.has(lesson) && lesson !== uturn) {
+    const sceneLabel = document.querySelector('.scene-chip').lastChild;
+    sceneLabel.textContent = '夜間・' + sceneLabel.textContent;
+  }
   document.querySelector('.tip strong').textContent = lesson.tip;
   document.querySelector('.tip p').textContent = lesson.advice;
   find('objectives').replaceChildren(...lesson.items.map(()=>template.cloneNode(true)));
@@ -443,8 +436,7 @@ function frame(time) {
   const dt = Math.max(0, (time - lastTime) / 1000);
   lastTime = time;
   const drag = mouse.wheel;
-  let glance = 0;
-  let steeringKeys = 0;
+  let glanceTarget = 0;
   if (mode === 'driving') {
     const input = { toggleHandbrake, toggleSteeringSpeed };
     toggleHandbrake = false;
@@ -453,9 +445,7 @@ function frame(time) {
     stalkPresses.clear();
     for (const key of keys) input[controls[key]] = true;
     for (const action of pointers.values()) input[action] = true;
-    steeringKeys = Number(Boolean(input.left)) - Number(Boolean(input.right));
-    if (steeringKeys && !drag) viewport.classList.remove('hub-meter');
-    glance = Number(Boolean(input.lookLeft)) - Number(Boolean(input.lookRight));
+    glanceTarget = Number(Boolean(input.lookLeft)) - Number(Boolean(input.lookRight));
     const stage = car.stage;
     const pending = mergePending(car);
     const checks = car.junction?.checks.join();
@@ -518,33 +508,11 @@ function frame(time) {
     speed.textContent = reading;
     lastSpeed = reading;
   }
-  const degrees = Math.round(car.steering);
-  const direction = degrees > 0 ? '左' : '右';
-  const angle = degrees ? `${direction} ${Math.abs(degrees)}°` : '正中 0°';
-  const bar = steeringMeter(car, mouse.wheel, mode === 'driving' ? steeringKeys : 0);
-  if (wheelAngle.textContent !== angle) {
-    wheelAngle.textContent = angle;
-    meter.style.setProperty('--wheel-position', `${50 - 50 * bar.angle}%`);
-  }
-  if (steeringInput.textContent !== bar.label) {
-    steeringInput.textContent = bar.label;
-  }
-  if (lastTarget !== bar.input) {
-    lastTarget = bar.input;
-    meter.style.setProperty('--turn-input', -bar.input);
-  }
+  cameraGlance = easeCockpitGlance(cameraGlance, mode === 'driving' ? glanceTarget : 0, dt);
   // Keep input and physics responsive while limiting WebGL work to 30 FPS.
   if (time + 0.5 >= nextRenderTime) {
-    const projected = render(car, glance);
-    if (projected) {
-      const x = Math.round(projected.x * 10000) / 10000;
-      const y = Math.round(projected.y * 10000) / 10000;
-      if (x !== hub.x || y !== hub.y) {
-        hub = {x,y};
-        meter.style.setProperty('--hub-x', `${x * 100}%`);
-        meter.style.setProperty('--hub-y', `${y * 100}%`);
-      }
-    }
+    const projected = render(car, cameraGlance);
+    if (projected) hub = projected;
     nextRenderTime += renderInterval;
     if (nextRenderTime <= time) nextRenderTime = time + renderInterval;
   }
@@ -556,7 +524,7 @@ try {
   displayLesson();
   showOverlay(lesson.title, lesson.description, '載入街景…');
   updateProgress();
-  render = await createScene(find('scene'), usesJunctionScene(lesson), lesson === greenRight, lesson === rural, lesson === etc, lesson === uturn);
+  render = await createScene(find('scene'), lesson.id, nightLessons.has(lesson) ? lesson.id : null);
   lessonButtons.forEach(button => { button.disabled = false; });
   start.disabled = false;
   start.textContent = '開始練習 →';

@@ -763,6 +763,48 @@ def export(name):
     )
 
 
+def uturn_corner_house():
+    x, z, width, depth, height = 20.1, 13, 5.4, 7.4, 2.9
+    front = x - width/2
+    wall, tile, trim = "#c6b8a5", "#424b50", "#44403a"
+    stucco = "Stucco " + wall
+
+    def facade(name, offset, y, dz, thickness, rise, span, shade, material=None):
+        return detail(name, (front+offset,y,z+dz), (thickness,rise,span), shade, material)
+
+    detail("Corner house foundation",(x,.04,z),(width+.12,.32,depth+.12),"#888077")
+    # A setback behind the street-facing panels makes the doorway and glazing recesses real.
+    detail("Corner house shell",(x+.19,1.55,z),(width-.38,2.7,depth),wall,stucco)
+    for left,right in ((-3.7,-2.36),(-1.04,.47),(2.53,3.7)):
+        facade("Corner house plaster",.19,1.55,(left+right)/2,.38,2.7,right-left,wall,stucco)
+    facade("Entry lintel",.19,2.59,-1.7,.38,.62,1.32,wall,stucco)
+    facade("Window apron",.19,.6,1.5,.38,.8,2.06,wall,stucco)
+    facade("Window header",.19,2.56,1.5,.38,.68,2.06,wall,stucco)
+    street_gable(x,height,z,width/2+.64,depth/2+.46,0,wall,tile)
+    facade("Street eave fascia",-.62,2.86,0,.12,.2,depth+.92,trim)
+    facade("Rainwater downpipe",-.10,1.56,3.47,.095,2.61,.095,trim)
+
+    facade("Recessed timber entry",.31,1.23,-1.7,.11,2.06,1.12,"#6e5140")
+    for dz in (-2.28,-1.12):
+        facade("Entry jamb",.03,1.26,dz,.15,2.12,.085,trim)
+    facade("Door latch",.238,1.19,-1.28,.05,.19,.032,"#948a75")
+    facade("Entry step",-.36,.09,-1.7,1.18,.18,1.56,"#979184")
+    facade("Entry landing",-.20,.165,-1.7,.79,.15,1.36,"#aba293")
+    facade("Porch canopy",-.48,2.39,-1.7,1.16,.16,1.73,trim)
+    facade("Porch fixture housing",-.42,2.30,-1.7,.24,.075,.25,trim)
+    facade("Corner porch diffuser",-.42,2.25,-1.7,.17,.04,.17,"#ddd4bd","Corner porch lens")
+    detail("Corner house walkway",(13.55,.012,z-1.7),(6.6,.04,1.05),"#85837d","Concrete")
+
+    for dz,material in ((.99,"Corner house dark glazing"),(2.01,"Corner house warm glazing")):
+        facade("Recessed glazing",.26,1.59,dz,.07,1.16,.96,"#78818a",material)
+    for dz in (.49,1.5,2.51):
+        facade("Window mullion",.07,1.59,dz,.17,1.26,.075,trim)
+    for y in (1.02,2.18):
+        facade("Horizontal window frame",.07,y,1.5,.16,.072,2.08,trim)
+    facade("Window sill",-.045,.99,1.5,.30,.08,2.20,"#756c5f")
+    facade("Window drip edge",-.14,2.24,1.5,.37,.085,2.22,trim)
+
+
 def uturn():
     layout = loads((ROOT / "assets" / "lesson_layout.json").read_text())["uturn"]
     lane, cross = layout["laneWidth"], layout["crossHalfWidth"]
@@ -851,8 +893,11 @@ def uturn():
             detail("Side crossing tactile paving",(x*branch_walk,.082,side*(cross+.56)),
                    (1.48,.012,.4),"#d5a435","Tactile paving")
             for z in (13,26,39,52):
-                house(x*13,side*z,5.2,7.4,1,"#e6d9c1","#4d5358").location.x += x*(
-                    6.2 + (shift(z) if widened else 0))
+                if x > 0 and side > 0 and z == 13:
+                    uturn_corner_house()
+                else:
+                    house(x*13,side*z,5.2,7.4,1,"#e6d9c1","#4d5358").location.x += x*(
+                        6.2 + (shift(z) if widened else 0))
                 tree(x*(9+(shift(z+4) if widened else 0)),side*(z+4),pink=z==26)
             if x > 0 or side < 0:
                 detail("Edge stripe",(x*(half-.14),.009,side*(70+stop)/2),
@@ -1021,7 +1066,7 @@ def toll_plaza():
         for z in range(fork+20,80,24):
             detail("Light pole",(side*5,4,z),(.14,8,.14),steel)
             detail("Lamp",(side*4.1,8,z),(2,.15,.36),dark)
-            detail("Lens",(side*3.6,7.9,z),(1,.08,.32),white)
+            detail("Lens",(side*3.6,7.9,z),(1,.08,.32),white,"ETC canopy lens")
         for z in (entry+7,entry+19,entry+31):
             x=side*center
             detail("Guide arrow",(x,.009,z),(.18,.014,2.9),white)
@@ -1045,7 +1090,7 @@ def toll_plaza():
         detail("Booth",(x,1.46,z),(1.13,2.86,3.7),"#dfdfcf")
         detail("Booth glazing",(x,1.96,z),(1.16,1.14,3.74),"#345361")
         for dz in (-1.82,-.72,.72,1.82):
-            detail("Mullion",(x,1.96,z+dz),(1.18,1.2,.06),white)
+            detail("Mullion",(x,1.96,z+dz),(1.18,1.2,.06),white,"ETC booth mullion")
         detail("Awning",(x,3,z),(1.19,.2,4.1),"#216c6e")
     detail("Canopy",(0,5.26,bar+6),(13,.54,18),steel)
     detail("Fascia",(0,5.48,bar+6),(13.2,.31,18.2),"#146a67")

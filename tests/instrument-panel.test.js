@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Group } from 'three';
-import { instrumentPanel } from '../resources/js/spring.js';
+import { Group, Mesh, MeshStandardMaterial } from 'three';
+import { instrumentPanel, lightStalkMarkings } from '../resources/js/spring.js';
 
 test('digital panel shows speed and flashes either arrow even while stopped', t => {
   const texts = [];
@@ -54,4 +54,33 @@ test('the display, vents and mirror use their Blender mounting points', async t 
     assert.ok(car.children.at(-1).isMesh);
     assert.deepEqual(car.children.at(-1).position, anchor.position);
   }
+});
+
+
+test('the headlight indicator is present only in the lit cockpit', t => {
+  const indicators = [];
+  const ctx = {
+    fillRect() {}, beginPath() {}, lineTo() {}, closePath() {}, moveTo() {},
+    quadraticCurveTo() {}, fill() {}, fillText() {},
+    stroke() { indicators.push(this.strokeStyle); },
+  };
+  globalThis.document = { createElement: () => ({getContext: () => ctx}) };
+  t.after(() => { delete globalThis.document; });
+  instrumentPanel(new Group())(0, null, false);
+  assert.deepEqual(indicators, []);
+  instrumentPanel(new Group(), true)(0, null, false);
+  assert.deepEqual(indicators, ['#62e8a1']);
+});
+
+test('stalk lighting affects its legends without lighting the housing or original material', () => {
+  const stalk = new Group();
+  const markings = new MeshStandardMaterial({name:'Key markings'});
+  const legend = new Mesh(undefined, markings);
+  const housing = new Mesh(undefined, new MeshStandardMaterial({name:'Control surrounds'}));
+  stalk.add(legend, housing);
+  lightStalkMarkings(stalk);
+
+  assert.ok(legend.material.emissive.getHex() > 0);
+  assert.equal(markings.emissive.getHex(), 0);
+  assert.equal(housing.material.emissive.getHex(), 0);
 });

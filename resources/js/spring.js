@@ -6,7 +6,7 @@ import { road } from './driving.js';
 // Local Poly Haven CC0 assets, https://polyhaven.com/license
 // Set the repeat width in metres, independently of render resolution.
 const surfaces = {
-  Asphalt: { asset: 'asphalt_04', width: 4.04, normal: .65, tint: '#bdbabb' },
+  Asphalt: { asset: 'asphalt_04', width: 4.04, normal: .80, tint: '#a8a6a3' },
   Masonry: { asset: 'concrete_block_wall_02', width: 2, normal: .85, tint: '#ffffff', gain: 5.3 },
   Stucco: { asset: 'plastered_wall_04', width: 3.2, normal: .85, gain: 2.95 },
   Leather: { asset: 'leather_white', width: .48, normal: 1.2, tint: '#56647b' },
@@ -201,6 +201,49 @@ function project(mesh, scale) {
   geometry.setAttribute('uv',uv);
 }
 
+const roadPaintNames = {
+  neighborhood: ['#dedbcb', '#e9e0c9', '#eae1ca', '#f5eee0'],
+  junction: ['#f5f2dd', '#eca84d'],
+  multilane: ['#f5f2dd', '#eca84d'],
+  rural: ['#fff9e7'],
+  etc: ['#f2eee1'],
+  uturn: ['#f4f0df', '#eae1ca'],
+};
+
+export function roadPaintTexture() {
+  return texture(256, (ctx, size, random) => {
+    const image = ctx.createImageData(size, size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const grain = random();
+        const wear = Math.sin(2 * Math.PI * (2 * x + y) / size)
+          * Math.cos(2 * Math.PI * (x - 3 * y) / size);
+        // Keep the stripes opaque and legible, with darker pores in the paint.
+        const shade = grain < .022 + .014 * wear
+          ? 106 + 76 * random()
+          : 234 + 21 * grain - 9 * Math.max(0, wear);
+        image.data.set([shade, shade, shade, 255], 4 * (y * size + x));
+      }
+    }
+    ctx.putImageData(image, 0, 0);
+  });
+}
+
+export function finishRoadMarkings(root, map, asset) {
+  const names = roadPaintNames[asset] ?? ['Road paint'];
+  root.updateWorldMatrix(true, true);
+  root.traverse(mesh => {
+    const material = mesh.material;
+    if (!mesh.isMesh || !names.includes(material?.name)) return;
+    material.userData.roadPaint = true;
+    material.map = map;
+    material.bumpMap = map;
+    material.bumpScale = .001;
+    material.roughness = .88;
+    project(mesh, .72);
+  });
+}
+
 export function springScene(scene, renderer, street, car, materials, sky, rural=false, night=false) {
   if (sky) {
     scene.environment = sky;
@@ -263,7 +306,7 @@ export function springScene(scene, renderer, street, car, materials, sky, rural=
       mesh.castShadow = true;
       return;
     }
-    mesh.castShadow = root === street && kind !== 'Asphalt';
+    mesh.castShadow = root === street && kind !== 'Asphalt' && !m.userData.roadPaint;
     mesh.receiveShadow = !m.transparent;
     if (kind === 'Automotive') m.opacity *= .49;
     if (kind === 'Leather') {
@@ -279,12 +322,7 @@ export function springScene(scene, renderer, street, car, materials, sky, rural=
       if (tint) m.color.set(tint).multiplyScalar(surfaces[kind].gain ?? 1);
       else if (!finished.has(m)) m.color.multiplyScalar(surfaces[kind].gain);
       finished.add(m);
-      m.roughness = 1;
-      if (kind === 'Asphalt') {
-        if (!maps.has(kind)) maps.set(kind,finish(kind));
-        m.bumpMap = maps.get(kind);
-        m.bumpScale = .014;
-      }
+      m.roughness = kind === 'Asphalt' ? .94 : 1;
       project(mesh,width);
     } else if (scales[kind]) {
       if (!maps.has(kind)) maps.set(kind,finish(kind));
@@ -317,7 +355,17 @@ export function fasciaVents(car) {
 }
 
 // The screen sits on the top edge of the dash, inside the driver's wheel opening.
-export function instrumentPanel(car) {
+export function lightStalkMarkings(stalk) {
+  stalk.traverse(mesh => {
+    if (mesh.material?.name !== 'Key markings') return;
+    const marking = mesh.material.clone();
+    marking.emissive.set('#e4e5dd');
+    marking.emissiveIntensity = .62;
+    mesh.material = marking;
+  });
+}
+
+export function instrumentPanel(car, lowBeamsOn = false) {
   const canvas = Object.assign(document.createElement('canvas'), {width:576,height:144});
   const ctx = canvas.getContext('2d');
   const map = new THREE.CanvasTexture(canvas);
@@ -338,6 +386,21 @@ export function instrumentPanel(car) {
     ctx.fill();
   }
 
+  function lowBeamIndicator() {
+    ctx.strokeStyle = '#62e8a1';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(404, 107);
+    ctx.quadraticCurveTo(422, 105, 422, 117);
+    ctx.quadraticCurveTo(422, 129, 404, 127);
+    ctx.closePath();
+    for (const y of [109, 116, 123]) {
+      ctx.moveTo(399, y);
+      ctx.lineTo(387, y+5);
+    }
+    ctx.stroke();
+  }
+
   let previousSpeed, previousLight;
   return (speed, signal, blinkOn) => {
     const reading = Math.round(Math.abs(speed)*3.6);
@@ -356,6 +419,7 @@ export function instrumentPanel(car) {
     ctx.fillText('km/h',288,129);
     arrow(90,-1,light === 'left');
     arrow(486,1,light === 'right');
+    if (lowBeamsOn) lowBeamIndicator();
     map.needsUpdate = true;
   };
 }
