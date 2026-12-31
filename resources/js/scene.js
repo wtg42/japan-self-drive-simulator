@@ -1,3 +1,5 @@
+import { loadCarModel, trafficDetails, trafficModel } from './car-model.js';
+export { trafficDetails, trafficModel } from './car-model.js';
 import { windshieldRain, wiperSweepAngle } from './windshield-rain.js';
 import { heavyRain } from './heavy-rain.js';
 import { addHeadlightMist } from './night-atmosphere.js';
@@ -9,7 +11,7 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { constants } from './drive-engine.js';
-import { createDrive, lineDistance, road, stepDrive, parkedVehicles, signalLine, arrowLine, branchZ } from './driving.js';
+import { createDrive, lineDistance, road, stepDrive, trafficTurnSignal, parkedVehicles, signalLine, arrowLine, branchZ } from './driving.js';
 
 function surfaceLabel(text, { width = 256, height = 128, color = '#fff8e3', font = 82 } = {}) {
   const canvas = Object.assign(document.createElement('canvas'), { width, height });
@@ -316,19 +318,6 @@ function addSignage(scene) {
   scene.add(boardText);
 }
 
-// Build the traffic template once. Keep the silhouette, omit driver-only detail.
-export function trafficModel(model) {
-  const template = model.clone();
-  for (const name of ['CockpitDetail','WiperStalk','SignalStalk']) {
-    template.getObjectByName(name)?.removeFromParent();
-  }
-  const wheel = template.getObjectByName('SteeringWheel');
-  for (const part of [...(wheel?.children ?? [])]) {
-    if (part.userData.driverOnly) part.removeFromParent();
-  }
-  return template;
-}
-
 function otherCar(model, color) {
   const clone = model.clone();
   clone.traverse((object) => {
@@ -503,19 +492,18 @@ export async function createScene(container, lesson, nightProfile = null) {
   const loader = new GLTFLoader();
   const streetAsset = uturn ? 'uturn' : etc ? 'etc' : rural ? 'rural' : multilane ? 'multilane' : wide ? 'junction' : 'neighborhood';
   const roadPaint = roadPaintTexture();
-  const [street, vehicle, materials, sky, pedestrian] = await Promise.all([
+  const [street, car, materials, sky, pedestrian] = await Promise.all([
     loader.loadAsync(`/assets/${streetAsset}.glb?v=${uturn ? "uturn-corner-house-2" : rural ? "rural-corner-1" : etc ? "etc-weathered-booth-1" : "shared-2"}`).then(async map => {
       map.nightPorch = nightPorchPosition(map.scene, nightProfile);
       finishRoadMarkings(map.scene, roadPaint, streetAsset);
       await placeScenery(map.scene,loader);
       return map;
     }),
-    loader.loadAsync('/assets/kei-car.glb?v=cabin-seats-1'),
+    loadCarModel(loader),
     loadSurfaces(),
     !nightProfile && renderer.extensions.has('EXT_color_buffer_float') ? loadDaylight() : null,
     multilane ? loader.loadAsync('/assets/pedestrian.glb') : null,
   ]);
-  const car = vehicle.scene;
   scene.add(street.scene, car);
   springScene(scene, renderer, street.scene, car, materials, sky, standalone, Boolean(nightProfile));
   if (nightProfile) lightNightStreet(scene, street.scene, nightProfile, road.uturn, street.nightPorch);
@@ -547,6 +535,7 @@ export async function createScene(container, lesson, nightProfile = null) {
   if (uturn) colors.push('#d7a04b','#e3ded2','#2f5057');
   const template = etc ? null : trafficModel(car);
   const traffic = colors.map((color) => otherCar(template, color));
+  const updateIndicators = traffic.length ? traffic.map(trafficDetails(template)) : [];
   if (nightProfile) {
     illuminateHeadlamps([car, ...traffic]);
     const projection = trafficHeadlightProjection();
@@ -661,6 +650,8 @@ export async function createScene(container, lesson, nightProfile = null) {
     for (const [index, vehicle] of vehicles.entries()) {
       traffic[index].position.set(vehicle.x, 0.018, vehicle.z);
       traffic[index].rotation.y = vehicle.heading;
+      const blink = (state.trafficBlinkTime + index * .17) % .8 < .4;
+      updateIndicators[index](trafficTurnSignal(state, vehicle), blink);
       for (const lamp of brakeLights[index]) lamp.emissiveIntensity = vehicle.braking ? 2.2 : nightProfile ? .65 : 0;
     }
     updateMirror(state);
@@ -770,7 +761,7 @@ export function positionCockpit(car, camera, seat, state, glance = 0) {
   // Leave a small relative motion between the driver's head and the dashboard.
   camera.position.copy(seat);
   camera.position.z += .17 * Math.min(0, glance);
-  camera.position.applyQuaternion(car.quaternion).add(car.position);
+  camera.position.multiply(car.scale).applyQuaternion(car.quaternion).add(car.position);
   camera.position.y -= lift * .35;
   camera.quaternion.copy(car.quaternion);
   camera.rotateX(-pitch * .35);

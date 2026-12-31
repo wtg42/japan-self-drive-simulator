@@ -13,6 +13,7 @@ import bpy
 
 ROOT = Path(__file__).resolve().parents[1]
 RANDOM = Random(42)
+CAR_DIMENSIONS = "CarDimensions"
 
 
 def color(value):
@@ -679,7 +680,8 @@ def bake_cabin():
     scene.render.bake.target = "VERTEX_COLORS"
     bpy.ops.object.select_all(action="DESELECT")
     interior = {"Molded graphite", "Headliner fabric", "Satin dashboard insert",
-                "Satin nickel trim", "Warm ivory roof paint", "Woven seat cloth", "Cabin carpet"}
+                "Satin nickel trim", "Warm ivory roof paint", "Woven seat cloth", "Cabin carpet",
+                "Stalk polymer", "Stalk selector"}
     glass = []
     for obj in scene.objects:
         if obj.type != "MESH":
@@ -748,7 +750,9 @@ def export(name):
     # Keep each glass pane independent so Three.js can sort translucent surfaces.
     groups = {}
     for obj in list(bpy.context.scene.objects):
-        if obj.type != "MESH" or (obj.parent and obj.parent.name not in {"CockpitDetail","WiperStalk","SignalStalk"}):
+        if obj.type != "MESH" or (obj.parent and obj.parent.name not in {
+            CAR_DIMENSIONS, "CockpitDetail", "WiperStalk", "SignalStalk",
+        }):
             continue
         material = obj.active_material
         if material.surface_render_method != "BLENDED":
@@ -1412,7 +1416,7 @@ def steering_wheel(steering_z):
     batches = {}
     leather, satin, shell = "Molded graphite", "Steering satin nickel", "Control surrounds"
     thread, marker, keys, ink = "Rim stitching", "Wheel marker", "Steering keys", "Key markings"
-    palette = {leather:"#233038", satin:"#bbbcb9", shell:"#151921", thread:"#b49d7e",
+    palette = {leather:"#233038", satin:"#8b9090", shell:"#20242a", thread:"#857969",
                marker:"#ffce52", keys:"#41464d", ink:"#e4e5dd"}
 
     def surface(material, rings, loop=False, caps=True):
@@ -1448,20 +1452,20 @@ def steering_wheel(steering_z):
     def rim(a, b, extra=0):
         # The outside circle stays fixed. Thumb rests swell inward near ten and two.
         side = sin(a)
-        thumb = 11*exp(-((side-.43)/.16)**2) + 4*exp(-((side+.20)/.27)**2)
-        fingers = 1.5*sin(36*a)*abs(cos(a))**8*max(0,-sin(b))
-        radius = 173-thumb/2 + (19+thumb/2+extra)*cos(b)
-        depth = (19.6+thumb*.36+extra+fingers)*sin(b)
+        thumb = 7*exp(-((side-.43)/.16)**2) + 3*exp(-((side+.20)/.27)**2)
+        fingers = .65*sin(36*a)*abs(cos(a))**8*max(0,-sin(b))
+        radius = 174-thumb/2 + (18+thumb/2+extra)*cos(b)
+        depth = (17.8+thumb*.36+extra+fingers)*sin(b)
         return (radius*cos(a),radius*sin(a),depth)
 
     surface(leather, [[rim(tau*i/224,tau*j/32) for j in range(32)]
                       for i in range(224)],loop=True)
-    surface(marker, [[rim(pi/2+.19*(i/10-.5),tau*j/32,.65) for j in range(32)]
+    surface(marker, [[rim(pi/2+.12*(i/10-.5),tau*j/32,.56) for j in range(32)]
                      for i in range(11)],caps=False)
     # The seam follows the variable profile, including the thumb bolsters.
     for i in range(164):
         a = i*tau/164
-        if abs(a-pi/2) < .11:
+        if abs(a-pi/2) < .076:
             continue
         for b in (1.99,2.21):
             surface(thread, [[rim(a+offset,b+db,.38) for db in (-.03,.03)]
@@ -1474,15 +1478,15 @@ def steering_wheel(steering_z):
                     (161,0,0,32,18),(170,0,0,33,17)]
         surface(leather,[[(s*x,y+u,z+v) for u,v in contour(h,d,.69)]
                          for x,y,z,h,d in sections])
-        # Swept metal lower lip, switch recess and two pairs of keys.
-        surface(satin,[[(s*x,y+u,z+v) for u,v in contour(h,3,.5,16)]
-                       for x,y,z,h in [(47,-37,10,7),(68,-34,12,6),(99,-28,14,4),
-                                       (126,-22,13,3),(151,-17,11,2)]])
-        pad(shell,s*102,-3,10,40,22,7,s*.09,.06)
+        # Recess the switches into the spoke and use a narrow satin edge.
+        surface(satin,[[(s*x,y+u,z+v) for u,v in contour(h,2,.5,16)]
+                       for x,y,z,h in [(70,-33,11,4),(89,-29,14,3),(112,-24,14,2),
+                                       (129,-20,13,1.5)]])
+        pad(shell,s*105,-3,9,33,21,7,s*.09,.06)
         for col in (-1,1):
             for row in (-1,1):
-                x,y = s*(102+col*16), -3+row*9+col*1.5
-                pad(keys,x,y,16,15,8.2,4,s*.09)
+                x,y = s*(105+col*14), -3+row*8.2+col*1.5
+                pad(keys,x,y,15.5,12.7,7.6,4,s*.09)
                 if col == -1:
                     pad(ink,x,y,20,4,.78,.32,s*.09)
                     if row == 1:
@@ -1490,15 +1494,15 @@ def steering_wheel(steering_z):
                 else:
                     for half in (-1,1):
                         pad(ink,x+half*2.25,y,20,2.6,.85,.32,-half*row*.78)
-        # Forked lower spoke with black inset and brushed edges.
-        for material,offset,width in ((leather,0,1),(satin,12,.39)):
-            surface(material,[[(s*(x+u),y,z+offset+v) for u,v in contour(w*width,d*width,.65,20)]
-                              for y,x,z,w,d in [(-34,44,-6,19,17),(-60,32,-5,14,16),
-                                                (-97,20,-3,10,14),(-135,14,-1,9,14),
-                                                (-154,16,0,14,16),(-169,18,0,16,15)]])
+    # One tapered lower spoke joins the horn pad to the lower rim.
+    stem = [(-42,-6,47,18),(-60,-5,42,17),(-95,-4,33,14),
+            (-132,-2,26,14),(-157,0,24,15),(-172,0,25,15)]
+    surface(leather,[[(u,y,z+v) for u,v in contour(w,d,.64,24)] for y,z,w,d in stem])
+    surface(shell,[[(u,y,z+d+v) for u,v in contour(w*.62,1.8,.58,20)]
+                   for y,z,w,d in stem[1:-1]])
 
-    pad(shell,0,-5,-32,76,55,51,taper=.14,power=.67)
-    pad(leather,0,-5,9,72,51,26,taper=.15,power=.66)
+    pad(shell,0,-5,-32,84,60,51,taper=.14,power=.78)
+    pad(leather,0,-5,9,79,56,26,taper=.15,power=.77)
     # Small original oval badge with a raised mountain line.
     pad(satin,0,-3,34,21,13,2.6,power=1)
     pad(shell,0,-3,36,18.6,10.6,1.2,power=1)
@@ -1510,52 +1514,65 @@ def steering_wheel(steering_z):
         obj = closed_mesh("Wheel "+material,points,faces,palette[material],material,smooth=True)
         obj.parent = pivot
         obj["driverOnly"] = material not in (leather, shell)
-    set_finish(satin,roughness=.33,metallic=.62)
-    set_finish(shell,roughness=.32,coat=.22)
+    set_finish(satin,roughness=.52,metallic=.52)
+    set_finish(shell,roughness=.58,coat=.08)
 
 
 def column_switch(side, steering_z):
-    """Turned switch sections in millimetres, around the original grip axis."""
-    x, h, z = .327, 1.116, steering_z-.073
-    base = (x,1.095,steering_z-.069)
-    graphite, nickel, ink = "Control surrounds", "Switch trim", "Key markings"
-    parts = [trim("Switch arm",[base,(x+side*.151,h-.004,z),(x+side*.202,h,z)],
-                  .011,"#233038","Molded graphite")]
+    """Sculpt the molded knee and oval controls in millimetres from the pivot."""
+    base = (.327,1.095,steering_z-.069)
+    polymer, selector, ink = "Stalk polymer", "Stalk selector", "Key markings"
+    parts = []
 
-    def lathe(name, profile, material=graphite, shade="#151921"):
-        rings = [[(x+side*d*.001,h+.001*r*cos(i*tau/32),z+.001*r*sin(i*tau/32))
-                  for i in range(32)] for d,r in profile]
+    def point(u, v, depth):
+        x,y,z = base
+        return x+side*u*.001,y+v*.001,z+depth*.001
+
+    def grip(name, profiles, material=polymer, shade="#24272a"):
+        rings = []
+        for distance, height, depth, half_height, half_depth in profiles:
+            ring = []
+            for i in range(32):
+                a = i*tau/32
+                u,v = cos(a),sin(a)
+                ring.append(point(distance,height+half_height*copysign(abs(u)**.78,u),
+                                  depth+half_depth*copysign(abs(v)**.78,v)))
+            rings.append(ring)
         parts.append(loft(name,rings,shade,material))
 
-    lathe("Switch barrel",[(188,10),(192,15),(198,17),(237,18),(239,17),
-                           (240,15),(267,15),(269,18),(284,18),(289,16),(294,11),(295,2)])
-    lathe("Selector collar",[(240,16),(241,18),(243,19),(263,19),(265,18),(265,16)])
-    lathe("Satin collar",[(265,16),(266,18.4),(268,18.4),(269,16)],nickel,"#adb7b8")
-    # Fine axial ribs around the selector, leaving a smooth pad for the index.
-    points, faces = [], []
-    for i in range(32):
-        a = i*tau/32
-        if abs(a-pi/2)<.42:
-            continue
-        offset = len(points)
-        for d in (244,262):
-            for da,r in [(-.056,18.85),(0,19.65),(.056,18.85)]:
-                points.append((x+side*d*.001,h+r*.001*cos(a+da),z+r*.001*sin(a+da)))
-        for j in (offset,offset+1):
-            faces.append((j,j+1,j+4,j+3) if side<0 else (j+3,j+4,j+1,j))
-    parts.append(mesh("Grip knurl",points,faces,"#151921",graphite))
+    neck = [(79,0,-1,16,18),(99,1,-1,16,17),(119,3,-3,12,13),
+            (140,10,-5,9,10),(158,20,-5,10,11),(180,26,-3,13,14)]
 
-    def mark(path, depth=17.9):
-        parts.append(trim("Switch icon",[(x+side*u*.001,h+v*.001,z+depth*.001) for u,v in path],
-                          .00083,"#e4e5dd",ink))
-    mark([(247,0),(259,0)],19.3)
+    def mark(path, depth=12):
+        parts.append(trim("Stalk marking",[point(u,v,depth) for u,v in path],
+                          .00054,"#e4e5dd",ink))
+
+    def collar(name, start, end, height, depth, h, d):
+        grip(name,[(start,height,depth,h-1,d-1),(start+1,height,depth,h,d),
+                   (end-1,height,depth,h,d),(end,height,depth,h-1,d-1)],selector,"#292d30")
+
     if side>0:
+        grip("Signal switch body",neck+[(205,28,-2,15,16),(230,28,-1,15,16),
+                                      (236,28,-1,14,15),(238,28,-1,13,14)])
+        grip("Light selector end",[(239,28,-1,13,14),(240,28,-1,15,16),
+                                   (260,27,0,15,16),(273,27,0,14,15),
+                                   (278,27,0,12,13),(279,27,0,9,10)],selector,"#292d30")
         for s in (-1,1):
-            mark([(222+s*2,1),(222+s*12,1)])
-            mark([(222+s*8,5),(222+s*12,1),(222+s*8,-3)])
+            mark([(218+s*2,28),(218+s*9,28),(218+s*6,31)],14.7)
+            mark([(218+s*9,28),(218+s*6,25)],14.7)
+        mark([(245,27),(252,27)],16.2)
     else:
-        mark([(210,4),(215,6),(222,7),(229,6),(234,4),(229,-5),(215,-5),(210,4)])
-        mark([(222,-5),(229,4)])
+        grip("Wiper switch body",neck+[(200,27,-2,14,15),(220,27,-2,13,15),
+                                      (224,27,-2,12,13)])
+        collar("Rear wiper selector",225,237,27,-2,14,15)
+        grip("Wiper end cap",[(238,27,-2,12,13),(240,27,-2,14,15),
+                              (263,26,-2,14,15),(271,26,-2,12,13),
+                              (274,26,-2,9,10)],selector,"#292d30")
+        mark([(199,30),(205,32),(213,32),(219,30),(216,24),(202,24),(199,30)],13.5)
+        mark([(208,24),(213,30)],13.5)
+        mark([(229,28),(233,28)],13.4)
+        for u in (242,246,250):
+            mark([(u,22),(u,23.6)],13.2)
     return base, parts
 
 
@@ -1846,6 +1863,7 @@ def car():
         for part in parts:
             part.parent = pivot
             part.matrix_parent_inverse = pivot.matrix_world.inverted()
+        return pivot
 
     # Keep the blade travel parallel to the actual glass.
     _, sill, base_z = windshield[0]
@@ -1865,7 +1883,9 @@ def car():
     for side, name in ((-1, "WiperStalk"), (1, "SignalStalk")):
         base, parts = column_switch(side, steering_z)
         mount(name, base, parts)
-    set_finish("Switch trim", roughness=.32, metallic=.62)
+    dark_part("Steering column shroud",(.327,1.089,steering_z-.087),(.196,.104,.138),.034)
+    set_finish("Stalk polymer", roughness=.66)
+    set_finish("Stalk selector", roughness=.59)
     trim("Rear hatch wiper",[(-.08,1.212,1.695),(.1,1.24,1.690),(.45,1.25,1.688)],
          .008,dark,"Molded graphite")
 
@@ -2050,6 +2070,21 @@ def car():
     for obj in bpy.context.scene.objects:
         if obj.parent is None:
             obj.location.z -= suspension_drop
+    bpy.context.view_layer.update()
+
+    # Scale the front-to-back axis above the component pivots so the wipers
+    # and other controls stay aligned with the surfaces they move against.
+    scene_objects = list(bpy.context.scene.objects)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    depth = [(obj.matrix_world @ Vector(point)).y
+             for obj in scene_objects if obj.type == "MESH"
+             for point in obj.evaluated_get(depsgraph).bound_box]
+    length = max(depth)-min(depth)
+    dimensions = mount(CAR_DIMENSIONS,(0,0,0))
+    for obj in scene_objects:
+        if obj.parent is None:
+            obj.parent = dimensions
+    dimensions.scale.y = (length-.25)/length
     bpy.context.view_layer.update()
     export("kei-car")
 

@@ -506,8 +506,9 @@ export function captureStreet(scene, renderer, car, x, z) {
   });
 }
 
-export function positionRearCamera(camera, { x, z, heading }) {
-  camera.position.set(x+1.55*Math.sin(heading), 1.32, z+1.55*Math.cos(heading));
+export function positionRearCamera(camera, { x, z, heading }, lengthScale = 1) {
+  const offset = 1.55 * lengthScale;
+  camera.position.set(x+offset*Math.sin(heading), 1.32, z+offset*Math.cos(heading));
   camera.rotation.set(-.07, heading+Math.PI, 0, 'YXZ');
 }
 
@@ -515,10 +516,11 @@ export function positionRightMirror(camera, state) {
   positionSideMirror(camera,state,1);
 }
 
-function positionSideMirror(camera, state, side) {
+function positionSideMirror(camera, state, side, lengthScale = 1) {
   const {x,z,heading} = state;
   const s = Math.sin(heading), c = Math.cos(heading);
-  camera.position.set(x+side*.85*c-.82*s,1.13,z-side*.85*s-.82*c);
+  const forward = .82 * lengthScale;
+  camera.position.set(x+side*.85*c-forward*s,1.13,z-side*.85*s-forward*c);
   camera.rotation.set(-.065, heading+Math.PI+side*.31, 0, 'YXZ');
 }
 
@@ -547,12 +549,12 @@ export function rearView(scene, renderer, car, rightView=false, leftView=false) 
   }
   return state => {
     // Each mirror follows the main renderer’s frame cadence.
-    positionRearCamera(camera,state);
+    positionRearCamera(camera,state,car.scale.z);
     car.visible = false;
     renderer.setRenderTarget(target);
     renderer.render(scene,camera);
     for (const mirror of sides) {
-      positionSideMirror(mirror.camera,state,mirror.side);
+      positionSideMirror(mirror.camera,state,mirror.side,car.scale.z);
       renderer.setRenderTarget(mirror.target);
       renderer.render(scene,mirror.camera);
     }

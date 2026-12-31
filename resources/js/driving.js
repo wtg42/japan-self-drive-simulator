@@ -36,12 +36,24 @@ function uturnTraffic() {
   const driver={cruise:6.4,yields:false,emergencyGap:0,deceleration:4};
   return [
     ...Array.from({length:3},(_,i)=>({
-      x:crossStart+i*queueGap,z:laneWidth/2,heading:Math.PI/2
+      x:crossStart+i*queueGap,z:laneWidth/2,heading:Math.PI/2,turnsLeft:true
     })),
     {x:laneWidth/2,z:-opposingStart,heading:Math.PI},
     {x:1.5*laneWidth,z:-opposingStart,heading:Math.PI},
     {x:1.5*laneWidth,z:-opposingStart-queueGap,heading:Math.PI},
   ].map(vehicle=>({...vehicle,speed:0,braking:true,driver}));
+}
+
+export function trafficTurnSignal(state, vehicle) {
+  // Use the scripted manoeuvre while a car is waiting as well as while it turns.
+  if (state.uturn && vehicle.turnsLeft) {
+    return vehicle.x <= 28 && vehicle.heading < Math.PI - .02 ? 'left' : null;
+  }
+  if (Math.abs(vehicle.route) !== 2) return null;
+  const approach = Math.sign(vehicle.route);
+  const exitHeading = -approach * Math.PI / 2;
+  return approach * vehicle.z <= 25 && Math.abs(vehicle.heading - exitHeading) > .02
+    ? 'right' : null;
 }
 
 function advanceUturnLights(car,dt) {
@@ -70,6 +82,7 @@ export function createDrive(random = Math.random, lesson = 'parking') {
     farGap: true, crossedCenter: false, collisions: 0, contacts: new Set(),
     leftDistance: 0, failed: new Set(), event: '',
     signal: null, blinkTime: 0, blinkOn: false, turnStarted: false, signalLever: 0,
+    trafficBlinkTime: 0,
     wiping: false, wiperPhase: 0, wiperLever: 0, wiperPulse: 0,
     traffic: lesson === 'uturn' || lesson === 'etc' || lesson === 'rural' || greenRight || arrows || lesson === 'signal' ? [] : [
       { x: -laneCenter, z: 33, speed: 6.2, heading: 0 },
@@ -244,6 +257,7 @@ export function advanceDrive(car, input, elapsed, drag = null) {
 export function stepDrive(car, input, dt) {
   if (car.crashed || car.stage === 3) return;
   car.event = '';
+  car.trafficBlinkTime = (car.trafficBlinkTime + dt) % .8;
   if (input.toggleHandbrake) car.handbrake = !car.handbrake;
   if (input.toggleSteeringSpeed) car.lowSteeringSpeed = !car.lowSteeringSpeed;
   const previous = car.collisions;
