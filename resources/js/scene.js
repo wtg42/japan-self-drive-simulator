@@ -510,7 +510,9 @@ export async function createScene(container, lesson, nightProfile = null) {
   if (rural) ruralSignage(scene);
   else if (!wide && !standalone) addSignage(scene);
   if (!standalone) addHorizon(scene);
-  captureStreet(scene, renderer, car, wide || standalone ? 0 : road.lotRight, road.drivewayZ);
+  // Keep the daylight HDR environment on the car. The local cubemap can
+  // produce black paint on some WebGL renderers when it overrides that map.
+  if (nightProfile) captureStreet(scene, renderer, car, wide || standalone ? 0 : road.lotRight, road.drivewayZ);
   let asphalt;
   street.scene.traverse(mesh => {
     if (mesh.material?.name?.startsWith('Asphalt')) asphalt = mesh.material;

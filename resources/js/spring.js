@@ -479,7 +479,7 @@ export function instrumentPanel(car, lowBeamsOn = false) {
   };
 }
 
-// Capture the street once, before any vehicles or reflective materials are added.
+// Capture the night street once, before any vehicles or reflective materials are added.
 export function captureStreet(scene, renderer, car, x, z) {
   if (!renderer.extensions.has('EXT_color_buffer_float')) return;
   const target = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
