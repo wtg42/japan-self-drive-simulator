@@ -1,10 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createDrive, lessonFromSearch, lessonPoints, lineDistance, stepDrive} from '../resources/js/driving.js';
-import {signalCrossing} from '../resources/js/scene.js';
+import {signalCrossing, warmupViews} from '../resources/js/scene.js';
 
 const start = () => createDrive(()=>.5,'green-right');
 const gas = {accelerate:true};
+
+test('the green-turn warmup draws both the waiting pedestrians and released cross traffic',()=>{
+  const initial=start();
+  const views=warmupViews(initial,'green-right');
+  assert.ok(views.some(([state,glances])=>
+    state.pedestrians.every(p=>p.visible) && glances.some(glance=>glance<0 && glance>-1)));
+  assert.ok(views.some(([state])=>state.light.pedestrianPhase==='red' &&
+    state.light.crossPhase==='green' && state.crossTraffic.some(v=>v.speed>0)));
+  assert.equal(lineDistance(initial),60);
+  assert.equal(initial.light.elapsed,0);
+  assert.equal(initial.pedestrians.filter(p=>p.visible).length,1);
+});
+
 function run(car,frames,input={}) {
   for (let i=0;i<frames;i++) stepDrive(car,input,1/60);
 }

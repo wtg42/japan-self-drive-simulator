@@ -699,7 +699,7 @@ export async function createScene(container, lesson, nightProfile = null) {
   return render;
 }
 
-function warmupViews(start, lesson) {
+export function warmupViews(start, lesson) {
   const [carHalfLength] = constants;
   const margin = carHalfLength + .15;
   const survey = [0, 1, -1];
@@ -717,6 +717,17 @@ function warmupViews(start, lesson) {
   }
 
   const atStop = {...start, z: start.light.line + margin, light: {...start.light}};
+  if (lesson === 'green-right') {
+    const waiting = createDrive(() => .5, lesson);
+    waiting.x = 0;
+    // The staggered signal starts its clock just before the stop line.
+    waiting.z = waiting.light.line + carHalfLength + 7.9;
+    const junctionViews = [[6.6, [0, -.72]], [11, [0]], [33, [0]]].map(([elapsed, glances]) => {
+      while (waiting.light.elapsed < elapsed) stepDrive(waiting, {}, 1 / 60);
+      return [structuredClone(waiting), glances];
+    });
+    return [[atStop, survey], ...junctionViews];
+  }
   if (lesson === 'uturn') {
     Object.assign(atStop.light, {arrow: 'right', crossArrow: 'left'});
     // Recreate the measured braking view. The mirror sees different traffic
